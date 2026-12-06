@@ -9,6 +9,8 @@ import { PinterestButton } from '@/components/ui/PinterestButton';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 
+export const dynamic = 'force-dynamic';
+
 interface CategoryPageProps {
   params: { slug: string };
 }
@@ -26,11 +28,6 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
       images: [{ url: category.image_url }],
     },
   };
-}
-
-export async function generateStaticParams() {
-  const categories = await getCategories();
-  return categories.map((c) => ({ slug: c.slug }));
 }
 
 export default async function CategoryPage({ params }: CategoryPageProps) {

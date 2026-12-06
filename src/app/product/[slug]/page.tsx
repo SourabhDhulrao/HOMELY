@@ -21,6 +21,8 @@ import {
   Info,
 } from 'lucide-react';
 
+export const dynamic = 'force-dynamic';
+
 interface ProductPageProps {
   params: { slug: string };
 }
@@ -38,11 +40,6 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
       images: [{ url: product.image_url }],
     },
   };
-}
-
-export async function generateStaticParams() {
-  const { products } = await getProducts();
-  return products.map((p) => ({ slug: p.slug }));
 }
 
 export default async function ProductDetailPage({ params }: ProductPageProps) {
@@ -139,20 +136,28 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
             {/* Interactive Wishlist & CTA Section */}
             <ProductDetailClient product={product} />
 
-            {/* Why We Selected It Editorial Card */}
-            <div className="bg-purewhite p-5 rounded-sm border border-softborder shadow-subtle space-y-2">
-              <div className="flex items-center gap-1.5 text-xs uppercase font-semibold text-terracotta tracking-wider">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Our Editorial Take</span>
+            {/* Why We Selected It Editorial Card (shown only when provided) */}
+            {(product.editorial_note || product.best_for) && (
+              <div className="bg-purewhite p-5 rounded-sm border border-softborder shadow-subtle space-y-2">
+                {product.editorial_note && (
+                  <>
+                    <div className="flex items-center gap-1.5 text-xs uppercase font-semibold text-terracotta tracking-wider">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Our Editorial Take</span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-charcoal/85 leading-relaxed italic">
+                      &ldquo;{product.editorial_note}&rdquo;
+                    </p>
+                  </>
+                )}
+                {product.best_for && (
+                  <div className={product.editorial_note ? 'pt-2 text-xs text-charcoal/80 border-t border-softborder/60' : 'text-xs text-charcoal/80'}>
+                    <strong className="text-charcoal font-semibold">Best Suited For: </strong>
+                    <span>{product.best_for}</span>
+                  </div>
+                )}
               </div>
-              <p className="text-xs sm:text-sm text-charcoal/85 leading-relaxed italic">
-                &ldquo;{product.editorial_note}&rdquo;
-              </p>
-              <div className="pt-2 text-xs text-charcoal/80 border-t border-softborder/60">
-                <strong className="text-charcoal font-semibold">Best Suited For: </strong>
-                <span>{product.best_for}</span>
-              </div>
-            </div>
+            )}
 
             {/* Specifications if available */}
             {product.specs && Object.keys(product.specs).length > 0 && (

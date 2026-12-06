@@ -22,7 +22,7 @@ export function ShopClient({ initialProducts, categories }: ShopClientProps) {
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [priceTier, setPriceTier] = useState<string>(initialTier);
-  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price-asc' | 'price-desc'>('featured');
+  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price-asc' | 'price-desc'>('newest');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   // Filter & sort logic
@@ -61,9 +61,9 @@ export function ShopClient({ initialProducts, categories }: ShopClientProps) {
       result = result.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.editorial_note.toLowerCase().includes(q) ||
-          p.best_for.toLowerCase().includes(q) ||
+          (p.description || '').toLowerCase().includes(q) ||
+          (p.editorial_note || '').toLowerCase().includes(q) ||
+          (p.best_for || '').toLowerCase().includes(q) ||
           (p.category_name && p.category_name.toLowerCase().includes(q))
       );
     }

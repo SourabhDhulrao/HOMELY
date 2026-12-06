@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
+import { requireAdmin } from '@/lib/auth';
 import { getProducts, saveProduct, getAllAdminProducts } from '@/lib/dataService';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
@@ -12,6 +16,8 @@ export async function GET(request: NextRequest) {
     const admin = searchParams.get('admin') === 'true';
 
     if (admin) {
+      const authError = requireAdmin(request);
+      if (authError) return authError;
       const all = await getAllAdminProducts();
       return NextResponse.json({ products: all, total: all.length });
     }
@@ -31,6 +37,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
   try {
     const body = await request.json();
     if (!body.name || !body.amazon_affiliate_url) {
@@ -41,9 +50,9 @@ export async function POST(request: NextRequest) {
     }
 
     const saved = await saveProduct(body);
+    revalidatePath('/', 'layout');
     return NextResponse.json({ success: true, product: saved });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
-

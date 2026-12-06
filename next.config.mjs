@@ -16,11 +16,18 @@ const nextConfig = {
       },
       {
         protocol: 'https',
+        hostname: 'images-eu.ssl-images-amazon.com',
+      },
+      {
+        protocol: 'https',
         hostname: '*.supabase.co',
+      },
+      {
+        protocol: 'https',
+        hostname: '**',
       },
     ],
   },
 };
 
 export default nextConfig;
-

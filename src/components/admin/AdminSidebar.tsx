@@ -11,6 +11,7 @@ import {
   ExternalLink,
   LogOut,
   Layers,
+  UploadCloud,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -21,17 +22,19 @@ export function AdminSidebar() {
   const handleLogout = async () => {
     await fetch('/api/admin/login', { method: 'DELETE' });
     router.push('/admin/login');
+    router.refresh();
   };
 
   const menu = [
-    { label: 'Overview', href: '/admin', icon: LayoutDashboard },
-    { label: 'Products Catalogue', href: '/admin/products', icon: Package },
+    { label: 'Overview', href: '/admin', icon: LayoutDashboard, exact: true },
+    { label: 'Products Catalogue', href: '/admin/products', icon: Package, exact: true },
+    { label: 'Bulk Import', href: '/admin/products/bulk-import', icon: UploadCloud, nested: true },
     { label: 'Amazon Creators API', href: '/admin/amazon', icon: Sparkles },
     { label: 'Journal Articles', href: '/admin/articles', icon: FileText },
   ];
 
   return (
-    <aside className="w-64 bg-charcoal text-ivory-100 min-h-screen p-5 flex flex-col justify-between border-r border-charcoal-600">
+    <aside className="w-full md:w-64 bg-charcoal text-ivory-100 md:min-h-screen p-5 flex flex-col justify-between border-b md:border-b-0 md:border-r border-charcoal-600 flex-shrink-0">
       <div className="space-y-6">
         {/* Brand */}
         <div className="pb-4 border-b border-charcoal-400/30">
@@ -48,9 +51,12 @@ export function AdminSidebar() {
         {/* Navigation */}
         <nav className="space-y-1.5">
           {menu.map((item) => {
-            const isActive =
-              pathname === item.href ||
-              (item.href !== '/admin' && pathname.startsWith(item.href));
+            const isActive = item.exact
+              ? pathname === item.href ||
+                (item.href === '/admin/products' &&
+                  pathname.startsWith('/admin/products') &&
+                  !pathname.startsWith('/admin/products/bulk-import'))
+              : pathname === item.href || pathname.startsWith(item.href);
             const Icon = item.icon;
             return (
               <Link
@@ -58,6 +64,7 @@ export function AdminSidebar() {
                 href={item.href}
                 className={cn(
                   'flex items-center gap-3 px-3.5 py-2.5 rounded-sm text-xs uppercase tracking-wider font-medium transition-colors',
+                  item.nested && 'ml-3 border-l border-charcoal-400/40 pl-3',
                   isActive
                     ? 'bg-terracotta text-purewhite font-semibold'
                     : 'text-ivory-200/80 hover:bg-charcoal-500/50 hover:text-purewhite'
@@ -96,4 +103,3 @@ export function AdminSidebar() {
     </aside>
   );
 }
-

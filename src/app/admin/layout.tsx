@@ -1,6 +1,8 @@
 import React from 'react';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata = {
   title: 'Admin Studio | HOMELY',
   robots: {

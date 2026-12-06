@@ -3,6 +3,8 @@ import { Metadata } from 'next';
 import { getProducts } from '@/lib/dataService';
 import { BudgetClient } from './BudgetClient';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'Budget Finds Under ₹299, ₹499, ₹999 & ₹1,499 | HOMELY',
   description:

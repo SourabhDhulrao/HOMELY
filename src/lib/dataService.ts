@@ -1,34 +1,211 @@
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS, INITIAL_ARTICLES } from './sampleData';
-import { Product, Category, Article, FilterOptions } from './types';
+import {
+  Product,
+  Category,
+  Article,
+  FilterOptions,
+  ProductImportJob,
+  ProductImportError,
+} from './types';
 import { supabase, supabaseAdmin, isSupabaseConfigured } from './supabase';
 
-// In-memory runtime store used when Supabase is not configured or for quick local edits
+// In-memory runtime store used when Supabase is not configured or for local fallback
 let memoryProducts: Product[] = [...INITIAL_PRODUCTS];
-let memoryCategories: Category[] = [...INITIAL_CATEGORIES];
+const deletedMemoryProductIds = new Set<string>();
+const memoryCategories: Category[] = [...INITIAL_CATEGORIES];
 let memoryArticles: Article[] = [...INITIAL_ARTICLES];
 const memorySubscribers: string[] = [];
+let memoryImportJobs: ProductImportJob[] = [];
+let memoryImportErrors: ProductImportError[] = [];
 
-// Helper to keep memory store refreshed with latest initial items
+// Avoid repeated seeding checks in the same warm container
+let hasAttemptedInitialSeed = false;
+
+function getReadClient() {
+  return supabase || supabaseAdmin;
+}
+
 function getMemoryProductsList(): Product[] {
-  // If memoryProducts was emptied or modified, return it, but ensure initial items match INITIAL_PRODUCTS
-  const custom = memoryProducts.filter(p => !INITIAL_PRODUCTS.some(init => init.id === p.id));
-  return [...INITIAL_PRODUCTS, ...custom];
+  const customOrEdited = memoryProducts.filter(
+    (p) => !INITIAL_PRODUCTS.some((init) => init.id === p.id) && !deletedMemoryProductIds.has(p.id)
+  );
+  const base = INITIAL_PRODUCTS.filter((init) => !deletedMemoryProductIds.has(init.id)).map((init) => {
+    const edited = memoryProducts.find((p) => p.id === init.id);
+    return edited || init;
+  });
+  return [...customOrEdited, ...base];
+}
+
+function enrichProduct(item: any): Product {
+  const cat = memoryCategories.find((c) => c.id === item.category_id);
+  const images =
+    Array.isArray(item.images) && item.images.length > 0
+      ? item.images.filter((img: any) => typeof img === 'string' && img.trim().length > 0)
+      : item.image_url && String(item.image_url).trim().length > 0
+      ? [item.image_url]
+      : [];
+  return {
+    ...item,
+    image_url: typeof item.image_url === 'string' ? item.image_url : '',
+    images,
+    needs_review: Boolean(item.needs_review),
+    review_notes: item.review_notes || '',
+    category_name: item.category_name || cat?.name || 'Home Decor',
+    category_slug: item.category_slug || cat?.slug || 'home-decor',
+  };
+}
+
+function toSupabaseProductRow(
+  product: Product,
+  mode: 'full' | 'extended' | 'core'
+): Record<string, any> {
+  const row: Record<string, any> = {
+    id: product.id,
+    name: product.name ?? '',
+    slug: product.slug,
+    description: product.description ?? '',
+    category_id: product.category_id || 'cat-1',
+    asin: product.asin || '',
+    amazon_affiliate_url: product.amazon_affiliate_url,
+    image_url: product.image_url ?? '',
+    image_alt: product.image_alt ?? '',
+    editorial_note: product.editorial_note ?? '',
+    best_for: product.best_for ?? '',
+    featured: Boolean(product.featured),
+    is_published: product.is_published ?? true,
+    source_type:
+      mode === 'core' &&
+      product.source_type !== 'manual' &&
+      product.source_type !== 'amazon_creators_api'
+        ? 'manual'
+        : product.source_type || 'manual',
+    price_amount: product.price_amount ?? null,
+    currency: product.currency || 'INR',
+    price_last_updated: product.price_last_updated || null,
+    created_at: product.created_at,
+    updated_at: product.updated_at,
+  };
+
+  if (mode === 'extended' || mode === 'full') {
+    row.images = product.images && product.images.length > 0 ? product.images : [];
+    row.editorial_label = product.editorial_label || null;
+    row.specs = product.specs || null;
+  }
+
+  if (mode === 'full') {
+    row.needs_review = Boolean(product.needs_review);
+    row.review_notes = product.review_notes || '';
+    row.import_job_id = product.import_job_id || null;
+  }
+
+  return row;
+}
+
+function isMissingColumnOrConstraintError(error: any): boolean {
+  const msg = `${error?.message || ''} ${error?.details || ''}`.toLowerCase();
+  return (
+    error?.code === 'PGRST204' ||
+    error?.code === '42703' ||
+    error?.code === '23514' ||
+    msg.includes('column') ||
+    msg.includes('schema cache') ||
+    msg.includes('check constraint')
+  );
+}
+
+function isMissingTableError(error: any): boolean {
+  const msg = `${error?.message || ''} ${error?.details || ''}`.toLowerCase();
+  return (
+    error?.code === '42P01' ||
+    error?.code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table')
+  );
+}
+
+async function ensureCategoriesInSupabase(): Promise<void> {
+  if (!isSupabaseConfigured || !supabaseAdmin) return;
+  const rows = INITIAL_CATEGORIES.map((c) => ({
+    id: c.id,
+    name: c.name,
+    slug: c.slug,
+    description: c.description,
+    image_url: c.image_url,
+    is_active: c.is_active,
+  }));
+  await supabaseAdmin.from('categories').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+}
+
+async function seedProductsIfEmptyInSupabase(): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabaseAdmin || hasAttemptedInitialSeed) return false;
+  hasAttemptedInitialSeed = true;
+
+  try {
+    await ensureCategoriesInSupabase();
+    const extendedRows = INITIAL_PRODUCTS.map((p) => toSupabaseProductRow(p, 'extended'));
+    let { error } = await supabaseAdmin
+      .from('products')
+      .upsert(extendedRows, { onConflict: 'id', ignoreDuplicates: true });
+
+    if (error && isMissingColumnOrConstraintError(error)) {
+      const coreRows = INITIAL_PRODUCTS.map((p) => toSupabaseProductRow(p, 'core'));
+      const retry = await supabaseAdmin
+        .from('products')
+        .upsert(coreRows, { onConflict: 'id', ignoreDuplicates: true });
+      error = retry.error;
+    }
+
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function checkSupabaseTablesReady(): Promise<{
+  configured: boolean;
+  ready: boolean;
+  message?: string;
+}> {
+  if (!isSupabaseConfigured || !supabaseAdmin) {
+    return { configured: false, ready: false };
+  }
+  try {
+    const { error } = await supabaseAdmin.from('products').select('id').limit(1);
+    if (error) {
+      return { configured: true, ready: false, message: error.message };
+    }
+    return { configured: true, ready: true };
+  } catch (e: any) {
+    return {
+      configured: true,
+      ready: false,
+      message: e?.message || 'Unable to query Supabase products table',
+    };
+  }
 }
 
 /* =========================================================================
    PRODUCTS
 ========================================================================= */
 
-export async function getProducts(options?: FilterOptions): Promise<{ products: Product[]; total: number }> {
+export async function getProducts(
+  options?: FilterOptions
+): Promise<{ products: Product[]; total: number }> {
   let list: Product[] = [];
+  const readClient = getReadClient();
 
-  if (isSupabaseConfigured && supabase) {
+  if (isSupabaseConfigured && readClient) {
     try {
-      let query = supabase.from('products').select('*', { count: 'exact' });
+      let query = readClient
+        .from('products')
+        .select('*')
+        .eq('is_published', true)
+        .order('created_at', { ascending: false });
 
       if (options?.category && options.category !== 'all') {
-        // category could be slug or id
-        const cat = memoryCategories.find(c => c.slug === options.category || c.id === options.category);
+        const cat = memoryCategories.find(
+          (c) => c.slug === options.category || c.id === options.category
+        );
         if (cat) {
           query = query.eq('category_id', cat.id);
         }
@@ -38,15 +215,30 @@ export async function getProducts(options?: FilterOptions): Promise<{ products: 
         query = query.eq('featured', true);
       }
 
-      query = query.eq('is_published', true);
-
-      const { data, count, error } = await query;
+      const { data, error } = await query;
       if (!error && data) {
-        list = data.map((item: any) => ({
-          ...item,
-          category_name: memoryCategories.find(c => c.id === item.category_id)?.name,
-          category_slug: memoryCategories.find(c => c.id === item.category_id)?.slug,
-        }));
+        if (data.length === 0 && !options?.category && !options?.onlyFeatured) {
+          const adminCheck = supabaseAdmin
+            ? await supabaseAdmin.from('products').select('id').limit(1)
+            : null;
+          if (adminCheck && !adminCheck.error && adminCheck.data && adminCheck.data.length === 0) {
+            const seeded = await seedProductsIfEmptyInSupabase();
+            if (seeded) {
+              const { data: seededData } = await readClient
+                .from('products')
+                .select('*')
+                .eq('is_published', true)
+                .order('created_at', { ascending: false });
+              list = (seededData || []).map(enrichProduct);
+            } else {
+              list = getMemoryProductsList();
+            }
+          } else {
+            list = [];
+          }
+        } else {
+          list = data.map(enrichProduct);
+        }
       } else {
         list = getMemoryProductsList();
       }
@@ -58,21 +250,20 @@ export async function getProducts(options?: FilterOptions): Promise<{ products: 
   }
 
   // Filter in memory for search, verified price ranges, and sorting
-  let filtered = list.filter(p => p.is_published);
+  let filtered = list.filter((p) => p.is_published);
 
   if (options?.category && options.category !== 'all') {
     filtered = filtered.filter(
-      p => p.category_slug === options.category || p.category_id === options.category
+      (p) => p.category_slug === options.category || p.category_id === options.category
     );
   }
 
   if (options?.onlyFeatured) {
-    filtered = filtered.filter(p => p.featured);
+    filtered = filtered.filter((p) => p.featured);
   }
 
-  // Price range filters strictly apply ONLY when price_amount is verified and non-null
   if (options?.priceRange && options.priceRange !== 'all') {
-    filtered = filtered.filter(p => {
+    filtered = filtered.filter((p) => {
       if (p.price_amount === null || p.price_amount === undefined) return false;
       switch (options.priceRange) {
         case 'under-299':
@@ -89,19 +280,18 @@ export async function getProducts(options?: FilterOptions): Promise<{ products: 
     });
   }
 
-  // Search query in title, description, editorial notes, tags
   if (options?.searchQuery && options.searchQuery.trim().length > 0) {
     const q = options.searchQuery.toLowerCase().trim();
-    filtered = filtered.filter(p => 
-      p.name.toLowerCase().includes(q) ||
-      p.description.toLowerCase().includes(q) ||
-      p.editorial_note.toLowerCase().includes(q) ||
-      p.best_for.toLowerCase().includes(q) ||
-      (p.category_name && p.category_name.toLowerCase().includes(q))
+    filtered = filtered.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        (p.editorial_note || '').toLowerCase().includes(q) ||
+        (p.best_for || '').toLowerCase().includes(q) ||
+        (p.category_name && p.category_name.toLowerCase().includes(q))
     );
   }
 
-  // Sorting
   if (options?.sortBy) {
     switch (options.sortBy) {
       case 'price-asc':
@@ -119,11 +309,17 @@ export async function getProducts(options?: FilterOptions): Promise<{ products: 
         });
         break;
       case 'newest':
-        filtered.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        filtered.sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
         break;
       case 'featured':
       default:
-        filtered.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
+        filtered.sort((a, b) => {
+          const featDiff = (b.featured ? 1 : 0) - (a.featured ? 1 : 0);
+          if (featDiff !== 0) return featDiff;
+          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        });
         break;
     }
   }
@@ -134,13 +330,22 @@ export async function getProducts(options?: FilterOptions): Promise<{ products: 
 export async function getAllAdminProducts(): Promise<Product[]> {
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      const { data, error } = await supabaseAdmin.from('products').select('*').order('created_at', { ascending: false });
+      const { data, error } = await supabaseAdmin
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false });
       if (!error && data) {
-        return data.map((item: any) => ({
-          ...item,
-          category_name: memoryCategories.find(c => c.id === item.category_id)?.name,
-          category_slug: memoryCategories.find(c => c.id === item.category_id)?.slug,
-        }));
+        if (data.length === 0) {
+          const seeded = await seedProductsIfEmptyInSupabase();
+          if (seeded) {
+            const { data: seededData } = await supabaseAdmin
+              .from('products')
+              .select('*')
+              .order('created_at', { ascending: false });
+            return (seededData || []).map(enrichProduct);
+          }
+        }
+        return data.map(enrichProduct);
       }
     } catch {
       // Fallback
@@ -150,73 +355,115 @@ export async function getAllAdminProducts(): Promise<Product[]> {
 }
 
 export async function getProductBySlug(slug: string): Promise<Product | null> {
-  if (isSupabaseConfigured && supabase) {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
     try {
-      const { data, error } = await supabase.from('products').select('*').eq('slug', slug).single();
+      const { data, error } = await readClient
+        .from('products')
+        .select('*')
+        .eq('slug', slug)
+        .maybeSingle();
       if (!error && data) {
-        return {
-          ...data,
-          category_name: memoryCategories.find(c => c.id === data.category_id)?.name,
-          category_slug: memoryCategories.find(c => c.id === data.category_id)?.slug,
-        };
+        return enrichProduct(data);
+      }
+      if (!error && !data) {
+        const adminCheck = supabaseAdmin
+          ? await supabaseAdmin.from('products').select('id').limit(1)
+          : null;
+        if (adminCheck && !adminCheck.error && adminCheck.data && adminCheck.data.length === 0) {
+          await seedProductsIfEmptyInSupabase();
+          const retry = await readClient.from('products').select('*').eq('slug', slug).maybeSingle();
+          if (retry.data) return enrichProduct(retry.data);
+        }
+        return null;
       }
     } catch {
       // Fallback
     }
   }
-  const found = getMemoryProductsList().find(p => p.slug === slug);
+  const found = getMemoryProductsList().find((p) => p.slug === slug);
   return found || null;
 }
 
 export async function getProductById(id: string): Promise<Product | null> {
-  if (isSupabaseConfigured && supabase) {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
     try {
-      const { data, error } = await supabase.from('products').select('*').eq('id', id).single();
+      const { data, error } = await readClient
+        .from('products')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
       if (!error && data) {
-        return {
-          ...data,
-          category_name: memoryCategories.find(c => c.id === data.category_id)?.name,
-          category_slug: memoryCategories.find(c => c.id === data.category_id)?.slug,
-        };
+        return enrichProduct(data);
+      }
+      if (!error && !data) {
+        return null;
       }
     } catch {
       // Fallback
     }
   }
-  const found = getMemoryProductsList().find(p => p.id === id);
+  const found = getMemoryProductsList().find((p) => p.id === id);
   return found || null;
 }
 
-export async function saveProduct(product: Partial<Product> & { name: string; amazon_affiliate_url: string }): Promise<Product> {
+export async function saveProduct(
+  product: Partial<Product> & { amazon_affiliate_url: string }
+): Promise<Product> {
   const now = new Date().toISOString();
-  const id = product.id || `prod-${Date.now()}`;
-  const slug = product.slug || product.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-  
-  const category = memoryCategories.find(c => c.id === product.category_id);
+  const id =
+    product.id || `prod-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+  const rawName = (product.name ?? '').trim();
+  const baseSlug =
+    product.slug ||
+    (rawName
+      ? rawName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')
+      : '');
+  const slug =
+    baseSlug ||
+    (product.asin
+      ? `draft-${product.asin.toLowerCase()}-${Date.now().toString(36)}`
+      : `draft-${Date.now().toString(36)}`);
+
+  const category = memoryCategories.find((c) => c.id === product.category_id);
+
+  // IMPORTANT: Never substitute random/stock Unsplash images when image_url is missing.
+  const providedImages = (product.images || []).filter(
+    (img) => typeof img === 'string' && img.trim().length > 0
+  );
+  const primaryImage =
+    (typeof product.image_url === 'string' ? product.image_url.trim() : '') ||
+    providedImages[0] ||
+    '';
 
   const fullProduct: Product = {
     id,
-    name: product.name,
+    name: rawName,
     slug,
-    description: product.description || '',
+    description: product.description ?? '',
     category_id: product.category_id || 'cat-1',
     category_name: category?.name || 'Home Decor',
     category_slug: category?.slug || 'home-decor',
-    asin: product.asin || '',
+    asin: product.asin ? product.asin.toUpperCase().trim() : '',
     amazon_affiliate_url: product.amazon_affiliate_url,
-    image_url: product.image_url || (product.images && product.images[0]) || 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?q=80&w=1000&auto=format&fit=crop',
-    images: product.images && product.images.length > 0 
-      ? product.images 
-      : [product.image_url || 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?q=80&w=1000&auto=format&fit=crop'],
-    image_alt: product.image_alt || product.name,
-    editorial_note: product.editorial_note || 'A thoughtful selection for beautiful everyday living.',
-    best_for: product.best_for || 'Everyday home styling.',
+    image_url: primaryImage,
+    images: providedImages.length > 0 ? providedImages : primaryImage ? [primaryImage] : [],
+    image_alt: product.image_alt ?? rawName,
+    editorial_note: product.editorial_note ?? '',
+    best_for: product.best_for ?? '',
     featured: product.featured ?? false,
     is_published: product.is_published ?? true,
+    needs_review: product.needs_review ?? !primaryImage,
+    review_notes: product.review_notes ?? '',
+    import_job_id: product.import_job_id ?? null,
     source_type: product.source_type || 'manual',
     price_amount: product.price_amount ?? null,
     currency: product.currency || 'INR',
-    price_last_updated: product.price_amount ? (product.price_last_updated || now) : null,
+    price_last_updated: product.price_amount ? product.price_last_updated || now : null,
     editorial_label: product.editorial_label,
     specs: product.specs,
     created_at: product.created_at || now,
@@ -224,15 +471,57 @@ export async function saveProduct(product: Partial<Product> & { name: string; am
   };
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    try {
-      await supabaseAdmin.from('products').upsert(fullProduct);
-    } catch (e) {
-      console.warn('Supabase upsert warning:', e);
+    const existingCheck = await supabaseAdmin.from('products').select('id').limit(1);
+    if (!existingCheck.error && existingCheck.data && existingCheck.data.length === 0) {
+      await seedProductsIfEmptyInSupabase();
+    } else {
+      await ensureCategoriesInSupabase();
+    }
+
+    let { error } = await supabaseAdmin
+      .from('products')
+      .upsert(toSupabaseProductRow(fullProduct, 'full'));
+
+    if (error && isMissingColumnOrConstraintError(error)) {
+      const retryExt = await supabaseAdmin
+        .from('products')
+        .upsert(toSupabaseProductRow(fullProduct, 'extended'));
+      error = retryExt.error;
+
+      if (error && isMissingColumnOrConstraintError(error)) {
+        const retryCore = await supabaseAdmin
+          .from('products')
+          .upsert(toSupabaseProductRow(fullProduct, 'core'));
+        error = retryCore.error;
+      }
+    }
+
+    if (error && error.code === '23505' && !product.id) {
+      fullProduct.slug = `${slug}-${Date.now().toString().slice(-4)}`;
+      let retrySlug = await supabaseAdmin
+        .from('products')
+        .upsert(toSupabaseProductRow(fullProduct, 'full'));
+      error = retrySlug.error;
+      if (error && isMissingColumnOrConstraintError(error)) {
+        retrySlug = await supabaseAdmin
+          .from('products')
+          .upsert(toSupabaseProductRow(fullProduct, 'core'));
+        error = retrySlug.error;
+      }
+    }
+
+    if (error) {
+      if (isMissingTableError(error)) {
+        throw new Error(
+          'Supabase "products" table does not exist yet. Run supabase/schema.sql in your Supabase SQL Editor so products save permanently.'
+        );
+      }
+      throw new Error(`Database error while saving product: ${error.message}`);
     }
   }
 
-  // Update memory store
-  const existingIdx = memoryProducts.findIndex(p => p.id === id);
+  deletedMemoryProductIds.delete(id);
+  const existingIdx = memoryProducts.findIndex((p) => p.id === id);
   if (existingIdx >= 0) {
     memoryProducts[existingIdx] = fullProduct;
   } else {
@@ -242,16 +531,252 @@ export async function saveProduct(product: Partial<Product> & { name: string; am
   return fullProduct;
 }
 
+export async function bulkUpdateProductsPublishStatus(
+  productIds: string[],
+  isPublished: boolean
+): Promise<{ updated: number; skipped: Array<{ id: string; reason: string }> }> {
+  const skipped: Array<{ id: string; reason: string }> = [];
+  let updated = 0;
+
+  for (const id of productIds) {
+    const existing = await getProductById(id);
+    if (!existing) {
+      skipped.push({ id, reason: 'Product not found.' });
+      continue;
+    }
+
+    if (isPublished) {
+      if (!existing.name || existing.name.trim().length === 0) {
+        skipped.push({ id, reason: 'Product name is required before publishing.' });
+        continue;
+      }
+      if (!existing.category_id) {
+        skipped.push({ id, reason: 'Valid category is required before publishing.' });
+        continue;
+      }
+      if (!existing.amazon_affiliate_url) {
+        skipped.push({ id, reason: 'Amazon affiliate URL is required before publishing.' });
+        continue;
+      }
+    }
+
+    await saveProduct({
+      ...existing,
+      is_published: isPublished,
+      needs_review: isPublished ? false : existing.needs_review,
+      review_notes: isPublished ? '' : existing.review_notes,
+    });
+    updated += 1;
+  }
+
+  return { updated, skipped };
+}
+
 export async function deleteProduct(id: string): Promise<boolean> {
   if (isSupabaseConfigured && supabaseAdmin) {
+    const { error } = await supabaseAdmin.from('products').delete().eq('id', id);
+    if (error && !isMissingTableError(error)) {
+      throw new Error(`Failed to delete product from database: ${error.message}`);
+    }
+  }
+  deletedMemoryProductIds.add(id);
+  memoryProducts = memoryProducts.filter((p) => p.id !== id);
+  return true;
+}
+
+/* =========================================================================
+   BULK IMPORT JOBS & ERROR HISTORY
+========================================================================= */
+
+export async function findImportJobBySubmissionHash(
+  submissionHash: string
+): Promise<ProductImportJob | null> {
+  if (!submissionHash) return null;
+
+  if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      await supabaseAdmin.from('products').delete().eq('id', id);
+      const { data, error } = await supabaseAdmin
+        .from('product_import_jobs')
+        .select('*')
+        .eq('submission_hash', submissionHash)
+        .in('status', ['processing', 'completed', 'partial'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!error && data) {
+        return data as ProductImportJob;
+      }
+    } catch {
+      // Fallback to memory
+    }
+  }
+
+  return (
+    memoryImportJobs.find(
+      (j) =>
+        j.submission_hash === submissionHash &&
+        ['processing', 'completed', 'partial'].includes(j.status)
+    ) || null
+  );
+}
+
+export async function createImportJob(
+  job: Omit<ProductImportJob, 'id' | 'created_at' | 'completed_at'> & { id?: string }
+): Promise<ProductImportJob> {
+  const now = new Date().toISOString();
+  const fullJob: ProductImportJob = {
+    id: job.id || `job-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    admin_user_id: job.admin_user_id || 'admin',
+    import_method: job.import_method,
+    original_filename: job.original_filename || null,
+    submission_hash: job.submission_hash || null,
+    total_rows: job.total_rows || 0,
+    successful_rows: job.successful_rows || 0,
+    failed_rows: job.failed_rows || 0,
+    duplicate_rows: job.duplicate_rows || 0,
+    review_rows: job.review_rows || 0,
+    status: job.status || 'processing',
+    summary: job.summary || {},
+    created_at: now,
+    completed_at: null,
+  };
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { error } = await supabaseAdmin.from('product_import_jobs').insert(fullJob);
+      if (error && !isMissingTableError(error)) {
+        console.warn('Supabase import job insert warning:', error.message);
+      }
     } catch {
       // Fallback
     }
   }
-  memoryProducts = memoryProducts.filter(p => p.id !== id);
-  return true;
+
+  memoryImportJobs.unshift(fullJob);
+  return fullJob;
+}
+
+export async function updateImportJob(
+  jobId: string,
+  updates: Partial<ProductImportJob>
+): Promise<ProductImportJob | null> {
+  const idx = memoryImportJobs.findIndex((j) => j.id === jobId);
+  const updated: ProductImportJob = {
+    ...(idx >= 0 ? memoryImportJobs[idx] : ({ id: jobId } as ProductImportJob)),
+    ...updates,
+  };
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { errors: _ignored, ...dbUpdates } = updated as any;
+      await supabaseAdmin.from('product_import_jobs').update(dbUpdates).eq('id', jobId);
+    } catch {
+      // Fallback
+    }
+  }
+
+  if (idx >= 0) {
+    memoryImportJobs[idx] = updated;
+  }
+  return updated;
+}
+
+export async function addImportErrors(
+  importJobId: string,
+  errors: Array<{ row_number: number; source_value: string; error_message: string }>
+): Promise<ProductImportError[]> {
+  if (errors.length === 0) return [];
+  const now = new Date().toISOString();
+  const rows: ProductImportError[] = errors.map((e, i) => ({
+    id: `imperr-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 6)}`,
+    import_job_id: importJobId,
+    row_number: e.row_number,
+    source_value: e.source_value,
+    error_message: e.error_message,
+    created_at: now,
+  }));
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      await supabaseAdmin.from('product_import_errors').insert(rows);
+    } catch {
+      // Fallback
+    }
+  }
+
+  memoryImportErrors.unshift(...rows);
+  return rows;
+}
+
+export async function getImportHistory(limit = 50): Promise<ProductImportJob[]> {
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { data: jobs, error } = await supabaseAdmin
+        .from('product_import_jobs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (!error && jobs) {
+        const jobIds = jobs.map((j: any) => j.id);
+        let errorsByJob: Record<string, ProductImportError[]> = {};
+        if (jobIds.length > 0) {
+          const { data: errRows } = await supabaseAdmin
+            .from('product_import_errors')
+            .select('*')
+            .in('import_job_id', jobIds)
+            .order('row_number', { ascending: true });
+          for (const err of errRows || []) {
+            if (!errorsByJob[err.import_job_id]) errorsByJob[err.import_job_id] = [];
+            errorsByJob[err.import_job_id].push(err as ProductImportError);
+          }
+        }
+        return jobs.map((j: any) => ({
+          ...(j as ProductImportJob),
+          errors: errorsByJob[j.id] || [],
+        }));
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  return memoryImportJobs.slice(0, limit).map((job) => ({
+    ...job,
+    errors: memoryImportErrors.filter((e) => e.import_job_id === job.id),
+  }));
+}
+
+export async function getImportJobById(jobId: string): Promise<ProductImportJob | null> {
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { data: job, error } = await supabaseAdmin
+        .from('product_import_jobs')
+        .select('*')
+        .eq('id', jobId)
+        .maybeSingle();
+      if (!error && job) {
+        const { data: errRows } = await supabaseAdmin
+          .from('product_import_errors')
+          .select('*')
+          .eq('import_job_id', jobId)
+          .order('row_number', { ascending: true });
+        return {
+          ...(job as ProductImportJob),
+          errors: (errRows || []) as ProductImportError[],
+        };
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  const job = memoryImportJobs.find((j) => j.id === jobId);
+  if (!job) return null;
+  return {
+    ...job,
+    errors: memoryImportErrors.filter((e) => e.import_job_id === jobId),
+  };
 }
 
 /* =========================================================================
@@ -259,9 +784,10 @@ export async function deleteProduct(id: string): Promise<boolean> {
 ========================================================================= */
 
 export async function getCategories(): Promise<Category[]> {
-  if (isSupabaseConfigured && supabase) {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
     try {
-      const { data, error } = await supabase.from('categories').select('*').eq('is_active', true);
+      const { data, error } = await readClient.from('categories').select('*').eq('is_active', true);
       if (!error && data && data.length > 0) {
         return data;
       }
@@ -274,7 +800,7 @@ export async function getCategories(): Promise<Category[]> {
 
 export async function getCategoryBySlug(slug: string): Promise<Category | null> {
   const cats = await getCategories();
-  return cats.find(c => c.slug === slug) || null;
+  return cats.find((c) => c.slug === slug) || null;
 }
 
 /* =========================================================================
@@ -282,9 +808,14 @@ export async function getCategoryBySlug(slug: string): Promise<Category | null> 
 ========================================================================= */
 
 export async function getArticles(): Promise<Article[]> {
-  if (isSupabaseConfigured && supabase) {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
     try {
-      const { data, error } = await supabase.from('articles').select('*').eq('published', true).order('published_at', { ascending: false });
+      const { data, error } = await readClient
+        .from('articles')
+        .select('*')
+        .eq('published', true)
+        .order('published_at', { ascending: false });
       if (!error && data && data.length > 0) {
         return data;
       }
@@ -298,8 +829,11 @@ export async function getArticles(): Promise<Article[]> {
 export async function getAllAdminArticles(): Promise<Article[]> {
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      const { data, error } = await supabaseAdmin.from('articles').select('*').order('created_at', { ascending: false });
-      if (!error && data) {
+      const { data, error } = await supabaseAdmin
+        .from('articles')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (!error && data && data.length > 0) {
         return data;
       }
     } catch {
@@ -310,9 +844,14 @@ export async function getAllAdminArticles(): Promise<Article[]> {
 }
 
 export async function getArticleBySlug(slug: string): Promise<Article | null> {
-  if (isSupabaseConfigured && supabase) {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
     try {
-      const { data, error } = await supabase.from('articles').select('*').eq('slug', slug).single();
+      const { data, error } = await readClient
+        .from('articles')
+        .select('*')
+        .eq('slug', slug)
+        .maybeSingle();
       if (!error && data) {
         return data;
       }
@@ -320,13 +859,20 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
       // Fallback
     }
   }
-  return memoryArticles.find(a => a.slug === slug) || null;
+  return memoryArticles.find((a) => a.slug === slug) || null;
 }
 
-export async function saveArticle(article: Partial<Article> & { title: string; content: string }): Promise<Article> {
+export async function saveArticle(
+  article: Partial<Article> & { title: string; content: string }
+): Promise<Article> {
   const now = new Date().toISOString();
   const id = article.id || `art-${Date.now()}`;
-  const slug = article.slug || article.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  const slug =
+    article.slug ||
+    article.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
 
   const fullArticle: Article = {
     id,
@@ -334,7 +880,9 @@ export async function saveArticle(article: Partial<Article> & { title: string; c
     slug,
     excerpt: article.excerpt || article.content.slice(0, 160) + '...',
     content: article.content,
-    cover_image: article.cover_image || 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?q=80&w=1200&auto=format&fit=crop',
+    cover_image:
+      article.cover_image ||
+      'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?q=80&w=1200&auto=format&fit=crop',
     author: article.author || 'HOMELY Editorial Team',
     published: article.published ?? true,
     published_at: article.published_at || now,
@@ -347,13 +895,29 @@ export async function saveArticle(article: Partial<Article> & { title: string; c
 
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      await supabaseAdmin.from('articles').upsert(fullArticle);
+      let { error } = await supabaseAdmin.from('articles').upsert(fullArticle);
+      if (error && isMissingColumnOrConstraintError(error)) {
+        const coreArticle = {
+          id: fullArticle.id,
+          title: fullArticle.title,
+          slug: fullArticle.slug,
+          excerpt: fullArticle.excerpt,
+          content: fullArticle.content,
+          cover_image: fullArticle.cover_image,
+          author: fullArticle.author,
+          published: fullArticle.published,
+          published_at: fullArticle.published_at,
+          created_at: fullArticle.created_at,
+          updated_at: fullArticle.updated_at,
+        };
+        await supabaseAdmin.from('articles').upsert(coreArticle);
+      }
     } catch (e) {
       console.warn('Supabase article upsert warning:', e);
     }
   }
 
-  const existingIdx = memoryArticles.findIndex(a => a.id === id);
+  const existingIdx = memoryArticles.findIndex((a) => a.id === id);
   if (existingIdx >= 0) {
     memoryArticles[existingIdx] = fullArticle;
   } else {
@@ -371,7 +935,7 @@ export async function deleteArticle(id: string): Promise<boolean> {
       // Fallback
     }
   }
-  memoryArticles = memoryArticles.filter(a => a.id !== id);
+  memoryArticles = memoryArticles.filter((a) => a.id !== id);
   return true;
 }
 
@@ -379,7 +943,9 @@ export async function deleteArticle(id: string): Promise<boolean> {
    NEWSLETTER
 ========================================================================= */
 
-export async function addNewsletterSubscriber(email: string): Promise<{ success: boolean; message: string }> {
+export async function addNewsletterSubscriber(
+  email: string
+): Promise<{ success: boolean; message: string }> {
   const normalized = email.toLowerCase().trim();
   if (!normalized || !normalized.includes('@')) {
     return { success: false, message: 'Please provide a valid email address.' };
@@ -387,8 +953,10 @@ export async function addNewsletterSubscriber(email: string): Promise<{ success:
 
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      const { error } = await supabaseAdmin.from('newsletters').insert({ email: normalized, status: 'active' });
-      if (error && error.code !== '23505') { // 23505 is unique violation
+      const { error } = await supabaseAdmin
+        .from('newsletters')
+        .insert({ email: normalized, status: 'active' });
+      if (error && error.code !== '23505') {
         return { success: false, message: 'Could not record subscription. Please try again.' };
       }
     } catch {
@@ -400,6 +968,8 @@ export async function addNewsletterSubscriber(email: string): Promise<{ success:
     memorySubscribers.push(normalized);
   }
 
-  return { success: true, message: 'Thank you for joining our circle. Thoughtful finds will arrive occasionally.' };
+  return {
+    success: true,
+    message: 'Thank you for joining our circle. Thoughtful finds will arrive occasionally.',
+  };
 }
-

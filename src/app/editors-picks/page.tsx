@@ -9,6 +9,8 @@ import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { ExternalLink, Sparkles, CheckCircle2 } from 'lucide-react';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: "Editor's Verified Recommendations | HOMELY",
   description:
@@ -80,21 +82,25 @@ export default async function EditorsPicksPage() {
                   </div>
 
                   {/* Why We Selected It */}
-                  <div className="bg-ivory-50 p-5 rounded border border-softborder space-y-1.5">
-                    <p className="text-xs uppercase font-semibold text-terracotta tracking-wider">
-                      Why Our Editors Chose This:
-                    </p>
-                    <p className="text-sm text-charcoal/85 leading-relaxed italic">
-                      &ldquo;{product.editorial_note}&rdquo;
-                    </p>
-                  </div>
+                  {product.editorial_note && (
+                    <div className="bg-ivory-50 p-5 rounded border border-softborder space-y-1.5">
+                      <p className="text-xs uppercase font-semibold text-terracotta tracking-wider">
+                        Why Our Editors Chose This:
+                      </p>
+                      <p className="text-sm text-charcoal/85 leading-relaxed italic">
+                        &ldquo;{product.editorial_note}&rdquo;
+                      </p>
+                    </div>
+                  )}
 
                   {/* Best for & Features */}
                   <div className="space-y-2 text-xs sm:text-sm text-charcoal/80">
-                    <p>
-                      <strong className="text-charcoal font-semibold">Ideal Use Case: </strong>
-                      {product.best_for}
-                    </p>
+                    {product.best_for && (
+                      <p>
+                        <strong className="text-charcoal font-semibold">Ideal Use Case: </strong>
+                        {product.best_for}
+                      </p>
+                    )}
                     {product.specs && (
                       <div className="flex flex-wrap gap-2 pt-2">
                         {Object.entries(product.specs).map(([key, val]) => (

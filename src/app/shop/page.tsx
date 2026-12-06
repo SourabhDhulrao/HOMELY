@@ -3,6 +3,8 @@ import { Metadata } from 'next';
 import { getProducts, getCategories } from '@/lib/dataService';
 import { ShopClient } from '@/components/shop/ShopClient';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'Shop All Curated Finds | HOMELY',
   description:

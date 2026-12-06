@@ -55,14 +55,32 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
   });
 
   const handleTogglePublish = async (id: string, current: boolean) => {
+    const product = products.find((p) => p.id === id);
+    if (!current && product) {
+      if (!product.name || !product.name.trim()) {
+        alert('Cannot publish a draft without a product name. Please edit the product first.');
+        return;
+      }
+      if (!product.amazon_affiliate_url || !isValidAmazonIndiaUrl(product.amazon_affiliate_url)) {
+        alert('Cannot publish without a verified Amazon India affiliate URL.');
+        return;
+      }
+    }
+
     const updated = products.map((p) => (p.id === id ? { ...p, is_published: !current } : p));
     setProducts(updated);
 
-    await fetch(`/api/products/${id}`, {
+    const res = await fetch(`/api/products/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_published: !current }),
+      body: JSON.stringify({ is_published: !current, needs_review: current ? product?.needs_review : false }),
     });
+
+    if (!res.ok) {
+      setProducts(products);
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || 'Failed to update publish status.');
+    }
   };
 
   const handleToggleFeatured = async (id: string, current: boolean) => {
@@ -111,13 +129,22 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
             Ensure every product find has an exact uploaded image and an authorized Amazon India destination link.
           </p>
         </div>
-        <Link
-          href="/admin/products/new"
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-terracotta text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-terracotta-600 transition-colors shadow-sm self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Product</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <Link
+            href="/admin/products/bulk-import"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-charcoal text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-charcoal-600 transition-colors shadow-sm"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Bulk Import</span>
+          </Link>
+          <Link
+            href="/admin/products/new"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-terracotta text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-terracotta-600 transition-colors shadow-sm"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Product</span>
+          </Link>
+        </div>
       </div>
 
       {/* Controls Bar */}
@@ -206,8 +233,14 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                     </td>
 
                     <td className="py-3 px-4 max-w-xs">
-                      <p className="font-semibold text-charcoal truncate">{product.name}</p>
-                      <div className="flex items-center gap-2 mt-1">
+                      {product.name ? (
+                        <p className="font-semibold text-charcoal truncate">{product.name}</p>
+                      ) : (
+                        <p className="font-semibold text-amber-800 italic truncate">
+                          Untitled Draft — Needs Details
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         <span className="text-[10px] text-warmgrey font-mono">
                           ASIN: {product.asin || 'None'}
                         </span>
@@ -215,9 +248,18 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                           <span className="text-[9px] font-bold text-sage-800 bg-sage-100 px-1.5 py-0.5 rounded uppercase">
                             Uploaded
                           </span>
-                        ) : (
+                        ) : product.image_url ? (
                           <span className="text-[9px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded uppercase">
-                            Stock Photo
+                            External Image
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-bold text-terracotta bg-terracotta-50 px-1.5 py-0.5 rounded uppercase">
+                            Missing Photo
+                          </span>
+                        )}
+                        {product.needs_review && (
+                          <span className="text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded uppercase">
+                            Review
                           </span>
                         )}
                       </div>

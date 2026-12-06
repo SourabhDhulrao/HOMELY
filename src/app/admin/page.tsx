@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { getAllAdminProducts, getAllAdminArticles } from '@/lib/dataService';
+import { getAllAdminProducts, getAllAdminArticles, checkSupabaseTablesReady } from '@/lib/dataService';
 import { isAmazonApiConfigured, getCreatorsApiConfig } from '@/lib/amazonCreatorsApi';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
@@ -14,12 +14,14 @@ import {
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
+  UploadCloud,
 } from 'lucide-react';
 
 export default async function AdminOverviewPage() {
-  const [products, articles] = await Promise.all([
+  const [products, articles, dbStatus] = await Promise.all([
     getAllAdminProducts(),
     getAllAdminArticles(),
+    checkSupabaseTablesReady(),
   ]);
 
   const totalProducts = products.length;
@@ -43,6 +45,13 @@ export default async function AdminOverviewPage() {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/admin/products/bulk-import"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-charcoal text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-charcoal-600 transition-colors shadow-sm"
+          >
+            <UploadCloud className="w-4 h-4" />
+            <span>Bulk Import</span>
+          </Link>
           <Link
             href="/admin/products/new"
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-terracotta text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-terracotta-600 transition-colors shadow-sm"
@@ -108,10 +117,17 @@ export default async function AdminOverviewPage() {
               </h2>
             </div>
             {isSupabaseConfigured ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-sage-100 text-sage-800 text-[11px] font-semibold rounded-full uppercase tracking-wider">
-                <CheckCircle2 className="w-3 h-3 text-sage-600" />
-                Supabase Connected
-              </span>
+              dbStatus.ready ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-sage-100 text-sage-800 text-[11px] font-semibold rounded-full uppercase tracking-wider">
+                  <CheckCircle2 className="w-3 h-3 text-sage-600" />
+                  Supabase Connected
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-terracotta-50 text-terracotta text-[11px] font-semibold rounded-full uppercase tracking-wider">
+                  <AlertCircle className="w-3 h-3" />
+                  Schema Setup Needed
+                </span>
+              )
             ) : (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-ivory-200 text-charcoal/80 text-[11px] font-semibold rounded-full uppercase tracking-wider">
                 Memory / In-Runtime
@@ -121,7 +137,9 @@ export default async function AdminOverviewPage() {
 
           <p className="text-xs text-charcoal/75 leading-relaxed">
             {isSupabaseConfigured
-              ? 'Supabase PostgreSQL connected. Catalogue items, articles, and newsletter subscribers persist directly to your cloud database.'
+              ? dbStatus.ready
+                ? 'Supabase PostgreSQL connected. Catalogue items, articles, and newsletter subscribers persist directly to your cloud database.'
+                : 'Supabase keys are configured, but database tables are missing. Run supabase/schema.sql in your Supabase SQL Editor so added products persist live.'
               : 'App running with high-performance runtime storage. SQL migration schema is available at /supabase/schema.sql ready for instant Supabase connection.'}
           </p>
 

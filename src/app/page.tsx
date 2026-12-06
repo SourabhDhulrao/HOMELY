@@ -9,7 +9,7 @@ import { OrganizationGrid } from '@/components/home/OrganizationGrid';
 import { JournalPreview } from '@/components/home/JournalPreview';
 import { NewsletterSignup } from '@/components/ui/NewsletterSignup';
 
-export const revalidate = 3600; // Revalidate at most every hour
+export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
   const [productsRes, categories, articles] = await Promise.all([

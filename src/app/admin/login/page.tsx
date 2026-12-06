@@ -26,6 +26,7 @@ export default function AdminLoginPage() {
       const data = await res.json();
       if (res.ok && data.success) {
         router.push('/admin');
+        router.refresh();
       } else {
         setStatus('error');
         setErrorMsg(data.message || 'Invalid administrative passkey.');
