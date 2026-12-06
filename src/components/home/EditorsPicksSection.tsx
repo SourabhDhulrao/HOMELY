@@ -1,7 +1,7 @@
 import React from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { ExternalLink, Star, ArrowRight } from 'lucide-react';
+import { ExternalLink, ImageOff, ArrowRight } from 'lucide-react';
 import { Product } from '@/lib/types';
 import { formatINR } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
@@ -39,14 +39,21 @@ export function EditorsPicksSection({ products }: EditorsPicksSectionProps) {
             >
               <div>
                 {/* Image */}
-                <div className="relative aspect-[4/3] rounded overflow-hidden bg-ivory-50 mb-6">
-                  <Image
-                    src={item.image_url}
-                    alt={item.image_alt || item.name}
-                    fill
-                    sizes="(max-width: 1024px) 100vw, 33vw"
-                    className="object-cover"
-                  />
+                <div className="relative aspect-[4/3] rounded overflow-hidden bg-ivory-50 mb-6 flex items-center justify-center">
+                  {item.image_url ? (
+                    <Image
+                      src={item.image_url}
+                      alt={item.image_alt || item.name}
+                      fill
+                      sizes="(max-width: 1024px) 100vw, 33vw"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-warmgrey">
+                      <ImageOff className="w-8 h-8 mb-1 opacity-50" />
+                      <span className="text-[11px]">Image unavailable</span>
+                    </div>
+                  )}
                   <div className="absolute top-3 left-3 bg-charcoal text-purewhite text-[11px] font-medium uppercase px-2.5 py-1 rounded-sm tracking-wider">
                     Pick 0{idx + 1}
                   </div>
@@ -72,20 +79,24 @@ export function EditorsPicksSection({ products }: EditorsPicksSectionProps) {
                 </h3>
 
                 {/* Why We Selected It */}
-                <div className="bg-ivory-50 p-4 rounded border border-softborder mb-4">
-                  <p className="text-[11px] uppercase tracking-wider font-semibold text-terracotta mb-1">
-                    Why We Selected It:
-                  </p>
-                  <p className="text-xs text-charcoal/85 leading-relaxed italic">
-                    &ldquo;{item.editorial_note}&rdquo;
-                  </p>
-                </div>
+                {item.editorial_note && (
+                  <div className="bg-ivory-50 p-4 rounded border border-softborder mb-4">
+                    <p className="text-[11px] uppercase tracking-wider font-semibold text-terracotta mb-1">
+                      Why We Selected It:
+                    </p>
+                    <p className="text-xs text-charcoal/85 leading-relaxed italic">
+                      &ldquo;{item.editorial_note}&rdquo;
+                    </p>
+                  </div>
+                )}
 
                 {/* Best Use Case */}
-                <div className="text-xs text-charcoal/80 mb-6">
-                  <span className="font-semibold text-charcoal">Best use case: </span>
-                  <span>{item.best_for}</span>
-                </div>
+                {item.best_for && (
+                  <div className="text-xs text-charcoal/80 mb-6">
+                    <span className="font-semibold text-charcoal">Best use case: </span>
+                    <span>{item.best_for}</span>
+                  </div>
+                )}
               </div>
 
               {/* CTAs */}

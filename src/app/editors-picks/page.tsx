@@ -7,7 +7,7 @@ import { formatINR } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { PinterestButton } from '@/components/ui/PinterestButton';
-import { ExternalLink, Sparkles, CheckCircle2 } from 'lucide-react';
+import { ExternalLink, Sparkles, CheckCircle2, ImageOff } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,14 +47,21 @@ export default async function EditorsPicksPage() {
             >
               <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
                 {/* Left: Product Image */}
-                <div className="lg:col-span-5 relative aspect-square bg-ivory-50">
-                  <Image
-                    src={product.image_url}
-                    alt={product.image_alt || product.name}
-                    fill
-                    sizes="(max-width: 1024px) 100vw, 40vw"
-                    className="object-cover"
-                  />
+                <div className="lg:col-span-5 relative aspect-square bg-ivory-50 flex items-center justify-center">
+                  {product.image_url ? (
+                    <Image
+                      src={product.image_url}
+                      alt={product.image_alt || product.name}
+                      fill
+                      sizes="(max-width: 1024px) 100vw, 40vw"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-warmgrey p-6">
+                      <ImageOff className="w-10 h-10 mb-2 opacity-50" />
+                      <span className="text-xs">Image unavailable</span>
+                    </div>
+                  )}
                   <div className="absolute top-4 left-4 bg-charcoal text-purewhite text-xs font-medium uppercase px-3 py-1 rounded-sm tracking-wider">
                     Editorial Pick #{idx + 1}
                   </div>
