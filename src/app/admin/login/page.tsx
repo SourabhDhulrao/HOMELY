@@ -25,7 +25,14 @@ export default function AdminLoginPage() {
 
       const data = await res.json();
       if (res.ok && data.success) {
-        router.push('/admin');
+        let nextPath = '/admin';
+        if (typeof window !== 'undefined') {
+          const candidate = new URLSearchParams(window.location.search).get('next');
+          if (candidate && candidate.startsWith('/admin') && !candidate.startsWith('//')) {
+            nextPath = candidate;
+          }
+        }
+        router.push(nextPath);
         router.refresh();
       } else {
         setStatus('error');
