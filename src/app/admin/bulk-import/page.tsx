@@ -5,3 +5,4 @@ export const dynamic = 'force-dynamic';
 export default function AdminBulkImportRedirectPage() {
   redirect('/admin/products/bulk-import');
 }
+

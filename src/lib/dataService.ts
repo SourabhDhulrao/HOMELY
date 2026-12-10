@@ -48,6 +48,12 @@ function enrichProduct(item: any): Product {
     ...item,
     image_url: typeof item.image_url === 'string' ? item.image_url : '',
     images,
+    image_source: item.image_source || (item.image_url ? 'manual' : 'none'),
+    image_license_info: item.image_license_info || '',
+    image_retrieval_status:
+      item.image_retrieval_status || (item.image_url ? 'verified' : 'missing'),
+    allow_publish_without_image: Boolean(item.allow_publish_without_image),
+    ai_description_generated: Boolean(item.ai_description_generated),
     needs_review: Boolean(item.needs_review),
     review_notes: item.review_notes || '',
     category_name: item.category_name || cat?.name || 'Home Decor',
@@ -57,7 +63,7 @@ function enrichProduct(item: any): Product {
 
 function toSupabaseProductRow(
   product: Product,
-  mode: 'full' | 'extended' | 'core'
+  mode: 'automation' | 'full' | 'extended' | 'core'
 ): Record<string, any> {
   const row: Record<string, any> = {
     id: product.id,
@@ -86,16 +92,25 @@ function toSupabaseProductRow(
     updated_at: product.updated_at,
   };
 
-  if (mode === 'extended' || mode === 'full') {
+  if (mode === 'extended' || mode === 'full' || mode === 'automation') {
     row.images = product.images && product.images.length > 0 ? product.images : [];
     row.editorial_label = product.editorial_label || null;
     row.specs = product.specs || null;
   }
 
-  if (mode === 'full') {
+  if (mode === 'full' || mode === 'automation') {
     row.needs_review = Boolean(product.needs_review);
     row.review_notes = product.review_notes || '';
     row.import_job_id = product.import_job_id || null;
+  }
+
+  if (mode === 'automation') {
+    row.image_source = product.image_source || (product.image_url ? 'manual' : 'none');
+    row.image_license_info = product.image_license_info || '';
+    row.image_retrieval_status =
+      product.image_retrieval_status || (product.image_url ? 'verified' : 'missing');
+    row.allow_publish_without_image = Boolean(product.allow_publish_without_image);
+    row.ai_description_generated = Boolean(product.ai_description_generated);
   }
 
   return row;
@@ -453,6 +468,20 @@ export async function saveProduct(
     image_url: primaryImage,
     images: providedImages.length > 0 ? providedImages : primaryImage ? [primaryImage] : [],
     image_alt: product.image_alt ?? rawName,
+    image_source:
+      product.image_source ||
+      (primaryImage
+        ? primaryImage.includes('supabase') || primaryImage.startsWith('/uploads')
+          ? 'uploaded'
+          : product.source_type === 'amazon_creators_api'
+          ? 'amazon_creators_api'
+          : 'manual'
+        : 'none'),
+    image_license_info: product.image_license_info ?? '',
+    image_retrieval_status:
+      product.image_retrieval_status || (primaryImage ? 'verified' : 'missing'),
+    allow_publish_without_image: Boolean(product.allow_publish_without_image),
+    ai_description_generated: Boolean(product.ai_description_generated),
     editorial_note: product.editorial_note ?? '',
     best_for: product.best_for ?? '',
     featured: product.featured ?? false,
@@ -478,36 +507,34 @@ export async function saveProduct(
       await ensureCategoriesInSupabase();
     }
 
-    let { error } = await supabaseAdmin
-      .from('products')
-      .upsert(toSupabaseProductRow(fullProduct, 'full'));
-
-    if (error && isMissingColumnOrConstraintError(error)) {
-      const retryExt = await supabaseAdmin
+    const upsertWithFallback = async (p: Product) => {
+      let res = await supabaseAdmin!
         .from('products')
-        .upsert(toSupabaseProductRow(fullProduct, 'extended'));
-      error = retryExt.error;
-
-      if (error && isMissingColumnOrConstraintError(error)) {
-        const retryCore = await supabaseAdmin
+        .upsert(toSupabaseProductRow(p, 'automation'));
+      if (res.error && isMissingColumnOrConstraintError(res.error)) {
+        res = await supabaseAdmin!
           .from('products')
-          .upsert(toSupabaseProductRow(fullProduct, 'core'));
-        error = retryCore.error;
+          .upsert(toSupabaseProductRow(p, 'full'));
       }
-    }
+      if (res.error && isMissingColumnOrConstraintError(res.error)) {
+        res = await supabaseAdmin!
+          .from('products')
+          .upsert(toSupabaseProductRow(p, 'extended'));
+      }
+      if (res.error && isMissingColumnOrConstraintError(res.error)) {
+        res = await supabaseAdmin!
+          .from('products')
+          .upsert(toSupabaseProductRow(p, 'core'));
+      }
+      return res;
+    };
+
+    let { error } = await upsertWithFallback(fullProduct);
 
     if (error && error.code === '23505' && !product.id) {
       fullProduct.slug = `${slug}-${Date.now().toString().slice(-4)}`;
-      let retrySlug = await supabaseAdmin
-        .from('products')
-        .upsert(toSupabaseProductRow(fullProduct, 'full'));
+      const retrySlug = await upsertWithFallback(fullProduct);
       error = retrySlug.error;
-      if (error && isMissingColumnOrConstraintError(error)) {
-        retrySlug = await supabaseAdmin
-          .from('products')
-          .upsert(toSupabaseProductRow(fullProduct, 'core'));
-        error = retrySlug.error;
-      }
     }
 
     if (error) {

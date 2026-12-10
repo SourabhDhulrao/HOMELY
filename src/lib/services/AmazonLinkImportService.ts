@@ -4,6 +4,7 @@ import {
   Category,
   Product,
 } from '../types';
+import { AuthorizedAmazonCreatorsProvider } from './AmazonEnrichmentService';
 import { DuplicateDetectionService } from './DuplicateDetectionService';
 import {
   isAllowedAmazonRedirectHost,
@@ -15,27 +16,11 @@ import {
 
 export const MAX_LINK_IMPORT_COUNT = 250;
 
-/**
- * Future Amazon Creators API provider hook (Section 13).
- * Intentionally unimplemented until official API access is enabled — never simulates responses.
- */
-export class FutureAmazonCreatorsProvider implements AmazonProductProvider {
-  public readonly providerName = 'Amazon Creators API';
-
-  public isConfigured(): boolean {
-    return false;
-  }
-
-  public async lookupByAsin(_asin: string): Promise<Partial<Product> | null> {
-    return null;
-  }
-}
-
 export class AmazonLinkImportService {
   private provider: AmazonProductProvider;
 
   constructor(provider?: AmazonProductProvider) {
-    this.provider = provider || new FutureAmazonCreatorsProvider();
+    this.provider = provider || new AuthorizedAmazonCreatorsProvider();
   }
 
   /**
@@ -221,11 +206,12 @@ export class AmazonLinkImportService {
       const description = enriched?.description || '';
       const imageUrl = enriched?.image_url || '';
       const priceAmount = enriched?.price_amount ?? null;
+      const hasEnrichedImage = Boolean(imageUrl);
 
       if (!productName) {
         reviewReasons.push('Product name is blank — requires manual completion before publishing.');
       }
-      if (!imageUrl) {
+      if (!hasEnrichedImage) {
         reviewReasons.push('Product image is missing — upload exact product photo before publishing.');
       }
 

@@ -7,6 +7,9 @@ import {
   getProductById,
   saveProduct,
 } from '@/lib/dataService';
+import { logAutomationEvent } from '@/lib/services/AutomationStoreService';
+import { N8nService } from '@/lib/services/N8nService';
+import { PinterestService } from '@/lib/services/PinterestService';
 import {
   extractAsinFromUrl,
   isValidAsin,
@@ -98,9 +101,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      const nextAllowWithoutImage =
+        patch.allow_publish_without_image !== undefined
+          ? Boolean(patch.allow_publish_without_image)
+          : Boolean(existing.allow_publish_without_image);
+
       const reviewReasons: string[] = [];
       if (!nextName) reviewReasons.push('Product name is missing.');
-      if (!imgCheck.url) reviewReasons.push('Product image is missing.');
+      if (!imgCheck.url && !nextAllowWithoutImage) reviewReasons.push('Product image is missing.');
       if (!urlCheck.validForPublish) reviewReasons.push(urlCheck.message);
 
       const saved = await saveProduct({
@@ -113,6 +121,13 @@ export async function POST(request: NextRequest) {
         image_url: imgCheck.url,
         images: imgCheck.url ? [imgCheck.url] : [],
         image_alt: sanitizeText(patch.image_alt ?? existing.image_alt, 300) || nextName,
+        image_source: imgCheck.url
+          ? imgCheck.url.includes('supabase') || imgCheck.url.startsWith('/uploads')
+            ? 'uploaded'
+            : patch.image_source || existing.image_source || 'manual'
+          : 'none',
+        image_retrieval_status: imgCheck.url ? 'verified' : 'missing',
+        allow_publish_without_image: nextAllowWithoutImage,
         price_amount: nextPrice,
         needs_review: reviewReasons.length > 0,
         review_notes: reviewReasons.join(' | '),
@@ -177,6 +192,12 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        if (!prod.image_url && !prod.allow_publish_without_image) {
+          reasons.push(
+            'Missing verified matching product image (upload a photo or explicitly allow publishing without image).'
+          );
+        }
+
         if (
           prod.price_amount !== null &&
           prod.price_amount !== undefined &&
@@ -194,13 +215,29 @@ export async function POST(request: NextRequest) {
           continue;
         }
 
-        await saveProduct({
+        const savedProd = await saveProduct({
           ...prod,
           is_published: true,
           needs_review: false,
           review_notes: '',
         });
         published.push(prod.id);
+
+        try {
+          await PinterestService.handleProductPublished(savedProd.id);
+          await N8nService.emitEvent('product_published', { product: savedProd });
+        } catch {
+          // Automation triggers must not roll back valid product publish
+        }
+      }
+
+      if (published.length > 0) {
+        await logAutomationEvent({
+          event_type: 'product_published',
+          source: 'admin',
+          status: 'success',
+          message: `Published ${published.length} product(s) from bulk review queue and queued Pinterest Pin drafts.`,
+        });
       }
 
       revalidatePath('/', 'layout');

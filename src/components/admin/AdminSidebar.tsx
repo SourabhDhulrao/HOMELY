@@ -12,6 +12,7 @@ import {
   LogOut,
   Layers,
   UploadCloud,
+  Bot,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -29,6 +30,7 @@ export function AdminSidebar() {
     { label: 'Overview', href: '/admin', icon: LayoutDashboard, exact: true },
     { label: 'Products Catalogue', href: '/admin/products', icon: Package, exact: true },
     { label: 'Bulk Import', href: '/admin/products/bulk-import', icon: UploadCloud, nested: true },
+    { label: 'Automation Center', href: '/admin/automation', icon: Bot },
     { label: 'Amazon Creators API', href: '/admin/amazon', icon: Sparkles },
     { label: 'Journal Articles', href: '/admin/articles', icon: FileText },
   ];

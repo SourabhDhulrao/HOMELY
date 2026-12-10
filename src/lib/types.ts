@@ -27,6 +27,11 @@ export type Product = {
   image_url: string;
   images?: string[]; // Multiple product photos
   image_alt: string;
+  image_source?: string; // 'manual' | 'amazon_creators_api' | 'csv_import' | 'uploaded' | 'none'
+  image_license_info?: string;
+  image_retrieval_status?: 'verified' | 'missing' | 'pending_review' | 'disallowed';
+  allow_publish_without_image?: boolean;
+  ai_description_generated?: boolean;
   editorial_note: string;
   best_for: string;
   featured: boolean;
@@ -200,3 +205,110 @@ export interface AmazonProductProvider {
   isConfigured(): boolean;
   lookupByAsin(asin: string): Promise<Partial<Product> | null>;
 }
+
+/* =========================================================================
+   AUTOMATION CENTER, PINTEREST & N8N TYPES
+========================================================================= */
+
+export type PublishingScheduleMode = 'spaced_throughout_day';
+
+export interface AutomationSettings {
+  id: string;
+  auto_product_import_enabled: boolean;
+  auto_pinterest_publish_enabled: boolean;
+  publishing_schedule: PublishingScheduleMode;
+  max_pins_per_day: number; // Strictly capped at 3
+  require_manual_approval: boolean;
+  automation_paused: boolean;
+  timezone: string; // 'Asia/Kolkata'
+  default_pinterest_board_id: string | null;
+  n8n_webhook_url: string | null;
+  n8n_last_heartbeat_at: string | null;
+  updated_at: string;
+}
+
+export interface PinterestConnection {
+  id: string;
+  pinterest_user_id: string | null;
+  username: string | null;
+  account_type: string | null;
+  access_token_encrypted: string;
+  refresh_token_encrypted: string | null;
+  token_expires_at: string | null;
+  refresh_token_expires_at: string | null;
+  scopes: string | null;
+  status: 'connected' | 'expired' | 'disconnected' | 'error';
+  connected_at: string;
+  updated_at: string;
+}
+
+export interface PublicPinterestConnectionStatus {
+  configured: boolean;
+  connected: boolean;
+  status: 'not_configured' | 'connected' | 'expired' | 'disconnected' | 'error';
+  pinterest_user_id: string | null;
+  username: string | null;
+  account_type: string | null;
+  token_expires_at: string | null;
+  scopes: string | null;
+  connected_at: string | null;
+}
+
+export interface PinterestBoard {
+  id: string;
+  connection_id: string;
+  name: string;
+  description: string;
+  privacy: string;
+  pin_count: number;
+  is_selected: boolean;
+  synced_at: string;
+}
+
+export type PinterestPinJobStatus =
+  | 'pending_approval'
+  | 'approved'
+  | 'scheduled'
+  | 'publishing'
+  | 'published'
+  | 'rejected'
+  | 'failed';
+
+export interface PinterestPinJob {
+  id: string;
+  product_id: string;
+  product_name?: string;
+  product_slug?: string;
+  board_id: string | null;
+  board_name?: string | null;
+  pin_title: string;
+  pin_description: string;
+  image_url: string;
+  destination_url: string;
+  status: PinterestPinJobStatus;
+  scheduled_for: string | null;
+  published_at: string | null;
+  pinterest_pin_id: string | null;
+  retry_count: number;
+  max_retries: number;
+  last_error: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  dedupe_key: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationLog {
+  id: string;
+  event_type: string;
+  source: string;
+  status: 'success' | 'warning' | 'error' | 'info';
+  message: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  details?: Record<string, any>;
+  retry_count?: number;
+  created_at: string;
+}
+

@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   AlertCircle,
   UploadCloud,
+  Bot,
 } from 'lucide-react';
 
 export default async function AdminOverviewPage() {
@@ -45,6 +46,13 @@ export default async function AdminOverviewPage() {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/admin/automation"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-ivory-200 text-charcoal border border-softborder rounded-sm text-xs uppercase font-medium hover:bg-ivory-300 transition-colors shadow-sm"
+          >
+            <Bot className="w-4 h-4 text-terracotta" />
+            <span>Automation Center</span>
+          </Link>
           <Link
             href="/admin/products/bulk-import"
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-charcoal text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-charcoal-600 transition-colors shadow-sm"

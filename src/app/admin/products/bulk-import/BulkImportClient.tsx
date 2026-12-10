@@ -153,6 +153,7 @@ export function BulkImportClient({
           !p.is_published &&
           Boolean(p.name && p.name.trim()) &&
           Boolean(p.category_id) &&
+          Boolean(p.image_url || p.allow_publish_without_image) &&
           Boolean(p.amazon_affiliate_url && isValidAmazonIndiaUrl(p.amazon_affiliate_url))
       );
     }
@@ -1565,7 +1566,11 @@ export function BulkImportClient({
                         prod.amazon_affiliate_url && isValidAmazonIndiaUrl(prod.amazon_affiliate_url)
                       );
                       const hasImage = Boolean(prod.image_url && prod.image_url.trim());
-                      const isReady = hasName && hasLink && Boolean(prod.category_id);
+                      const isReady =
+                        hasName &&
+                        hasLink &&
+                        Boolean(prod.category_id) &&
+                        (hasImage || Boolean(prod.allow_publish_without_image));
 
                       return (
                         <tr key={prod.id} className="hover:bg-ivory-50/40">
@@ -1940,6 +1945,25 @@ export function BulkImportClient({
                   className="w-full bg-ivory-50 border border-softborder p-2.5 rounded-sm"
                 />
               </div>
+
+              {!editingDraft.image_url && (
+                <label className="flex items-start gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingDraft.allow_publish_without_image)}
+                    onChange={(e) =>
+                      setEditingDraft({
+                        ...editingDraft,
+                        allow_publish_without_image: e.target.checked,
+                      })
+                    }
+                    className="mt-0.5"
+                  />
+                  <span className="text-[11px] text-amber-900">
+                    Explicitly allow publishing this product without a product photo (placeholder will be shown).
+                  </span>
+                </label>
+              )}
             </div>
 
             <div className="pt-3 border-t border-softborder flex justify-end gap-2">

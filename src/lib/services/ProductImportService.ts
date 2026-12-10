@@ -15,6 +15,8 @@ import {
   saveProduct,
   updateImportJob,
 } from '../dataService';
+import { logAutomationEvent } from './AutomationStoreService';
+import { N8nService } from './N8nService';
 import { DuplicateDetectionService } from './DuplicateDetectionService';
 import {
   escapeCsvCell,
@@ -384,6 +386,14 @@ export class ProductImportService {
               amazon_affiliate_url: row.amazon_affiliate_url,
               image_url: row.image_url || existingMatch?.image_url || '',
               image_alt: row.image_alt || row.product_name || existingMatch?.image_alt || '',
+              image_source: row.image_url
+                ? row.image_url.includes('supabase') || row.image_url.startsWith('/uploads')
+                  ? 'uploaded'
+                  : sourceType === 'amazon_link_import'
+                  ? 'amazon_creators_api'
+                  : 'csv_import'
+                : 'none',
+              image_retrieval_status: row.image_url ? 'verified' : 'missing',
               editorial_note: row.editorial_note || existingMatch?.editorial_note || '',
               best_for: row.best_for || existingMatch?.best_for || '',
               featured: row.featured,
@@ -440,11 +450,31 @@ export class ProductImportService {
         },
       });
 
+      const finalJob = {
+        ...(completedJob || job),
+        errors: savedErrors,
+      };
+
+      await logAutomationEvent({
+        event_type: 'bulk_import',
+        source: params.adminUserId || 'admin',
+        status: failedCount > 0 ? (successCount > 0 ? 'warning' : 'error') : 'success',
+        message: `Bulk import (${params.importMethod}) finished: ${successCount} saved as drafts, ${duplicateCount} duplicates, ${failedCount} failed.`,
+        entity_type: 'product_import_job',
+        entity_id: finalJob.id,
+      });
+
+      try {
+        await N8nService.emitEvent('bulk_import_completed', {
+          job: finalJob,
+          importedCount: importedProducts.length,
+        });
+      } catch {
+        // Non-blocking event dispatch
+      }
+
       return {
-        job: {
-          ...(completedJob || job),
-          errors: savedErrors,
-        },
+        job: finalJob,
         importedProducts,
         errors: savedErrors,
         duplicateSubmissionPrevented: false,

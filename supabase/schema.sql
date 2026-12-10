@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS product_import_errors (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 3. Products Table
+-- 3. Products Table (reused single catalog table + automation/image provenance columns)
 CREATE TABLE IF NOT EXISTS products (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
   name TEXT NOT NULL DEFAULT '',
@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS products (
   image_url TEXT NOT NULL DEFAULT '',
   images JSONB DEFAULT '[]'::jsonb,
   image_alt TEXT NOT NULL DEFAULT '',
+  image_source TEXT DEFAULT 'manual',
+  image_license_info TEXT DEFAULT '',
+  image_retrieval_status TEXT DEFAULT 'missing',
+  allow_publish_without_image BOOLEAN DEFAULT FALSE,
+  ai_description_generated BOOLEAN DEFAULT FALSE,
   editorial_note TEXT NOT NULL DEFAULT '',
   best_for TEXT NOT NULL DEFAULT '',
   editorial_label TEXT,
@@ -88,12 +93,118 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS specs JSONB DEFAULT '{}'::jsonb;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS needs_review BOOLEAN DEFAULT FALSE;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS review_notes TEXT DEFAULT '';
 ALTER TABLE products ADD COLUMN IF NOT EXISTS import_job_id TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image_source TEXT DEFAULT 'manual';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image_license_info TEXT DEFAULT '';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image_retrieval_status TEXT DEFAULT 'missing';
+ALTER TABLE products ADD COLUMN IF NOT EXISTS allow_publish_without_image BOOLEAN DEFAULT FALSE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS ai_description_generated BOOLEAN DEFAULT FALSE;
 
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_source_type_check;
 ALTER TABLE products ADD CONSTRAINT products_source_type_check
   CHECK (source_type IN ('manual', 'amazon_creators_api', 'csv_import', 'amazon_link_import'));
 
--- 4. Articles (Journal/Blog) Table
+-- 4. Automation Settings Table (singleton default row)
+CREATE TABLE IF NOT EXISTS automation_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  auto_product_import_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  auto_pinterest_publish_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  publishing_schedule TEXT NOT NULL DEFAULT 'spaced_throughout_day',
+  max_pins_per_day INTEGER NOT NULL DEFAULT 3 CHECK (max_pins_per_day >= 1 AND max_pins_per_day <= 3),
+  require_manual_approval BOOLEAN NOT NULL DEFAULT TRUE,
+  automation_paused BOOLEAN NOT NULL DEFAULT FALSE,
+  timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+  default_pinterest_board_id TEXT,
+  n8n_webhook_url TEXT,
+  n8n_last_heartbeat_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO automation_settings (
+  id,
+  auto_product_import_enabled,
+  auto_pinterest_publish_enabled,
+  publishing_schedule,
+  max_pins_per_day,
+  require_manual_approval,
+  automation_paused,
+  timezone
+) VALUES (
+  'default',
+  TRUE,
+  FALSE,
+  'spaced_throughout_day',
+  3,
+  TRUE,
+  FALSE,
+  'Asia/Kolkata'
+) ON CONFLICT (id) DO NOTHING;
+
+-- 5. Pinterest OAuth Connections & Boards
+CREATE TABLE IF NOT EXISTS pinterest_connections (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  pinterest_user_id TEXT,
+  username TEXT,
+  account_type TEXT,
+  access_token_encrypted TEXT NOT NULL,
+  refresh_token_encrypted TEXT,
+  token_expires_at TIMESTAMPTZ,
+  refresh_token_expires_at TIMESTAMPTZ,
+  scopes TEXT,
+  status TEXT NOT NULL DEFAULT 'connected' CHECK (status IN ('connected', 'expired', 'disconnected', 'error')),
+  connected_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS pinterest_boards (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT REFERENCES pinterest_connections(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  privacy TEXT DEFAULT 'PUBLIC',
+  pin_count INTEGER DEFAULT 0,
+  is_selected BOOLEAN DEFAULT FALSE,
+  synced_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 6. Pinterest Pin Jobs (Approval Queue, Scheduling & Publishing Tracking)
+CREATE TABLE IF NOT EXISTS pinterest_pin_jobs (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  board_id TEXT,
+  pin_title TEXT NOT NULL,
+  pin_description TEXT NOT NULL,
+  image_url TEXT NOT NULL,
+  destination_url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending_approval'
+    CHECK (status IN ('pending_approval', 'approved', 'scheduled', 'publishing', 'published', 'rejected', 'failed')),
+  scheduled_for TIMESTAMPTZ,
+  published_at TIMESTAMPTZ,
+  pinterest_pin_id TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  max_retries INTEGER NOT NULL DEFAULT 3,
+  last_error TEXT,
+  approved_by TEXT,
+  approved_at TIMESTAMPTZ,
+  dedupe_key TEXT UNIQUE,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 7. Automation Logs Table
+CREATE TABLE IF NOT EXISTS automation_logs (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  event_type TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'system',
+  status TEXT NOT NULL CHECK (status IN ('success', 'warning', 'error', 'info')),
+  message TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  details JSONB DEFAULT '{}'::jsonb,
+  retry_count INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 8. Articles (Journal/Blog) Table
 CREATE TABLE IF NOT EXISTS articles (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
   title TEXT NOT NULL,
@@ -115,7 +226,7 @@ ALTER TABLE articles ADD COLUMN IF NOT EXISTS read_time TEXT;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS tags JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS featured_product_ids JSONB DEFAULT '[]'::jsonb;
 
--- 5. Newsletter Subscribers Table
+-- 9. Newsletter Subscribers Table
 CREATE TABLE IF NOT EXISTS newsletters (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
   email TEXT UNIQUE NOT NULL,
@@ -123,7 +234,7 @@ CREATE TABLE IF NOT EXISTS newsletters (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 6. Indexes for fast filtering, duplicate detection & import history
+-- 10. Indexes for fast filtering, duplicate detection, Pin scheduling & logs
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_published ON products(is_published);
 CREATE INDEX IF NOT EXISTS idx_products_featured ON products(featured);
@@ -135,16 +246,26 @@ CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published);
 CREATE INDEX IF NOT EXISTS idx_import_jobs_created ON product_import_jobs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_import_jobs_hash ON product_import_jobs(submission_hash);
 CREATE INDEX IF NOT EXISTS idx_import_errors_job ON product_import_errors(import_job_id);
+CREATE INDEX IF NOT EXISTS idx_pinterest_jobs_status ON pinterest_pin_jobs(status);
+CREATE INDEX IF NOT EXISTS idx_pinterest_jobs_scheduled ON pinterest_pin_jobs(scheduled_for);
+CREATE INDEX IF NOT EXISTS idx_pinterest_jobs_published_at ON pinterest_pin_jobs(published_at);
+CREATE INDEX IF NOT EXISTS idx_automation_logs_created ON automation_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automation_logs_status ON automation_logs(status);
 
--- 7. Row Level Security (RLS)
+-- 11. Row Level Security (RLS)
 ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE articles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE newsletters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_import_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_import_errors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE automation_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pinterest_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pinterest_boards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pinterest_pin_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE automation_logs ENABLE ROW LEVEL SECURITY;
 
--- Public read policies (drop and recreate to stay idempotent)
+-- Public read policies (storefront items only)
 DROP POLICY IF EXISTS "Allow public read published products" ON products;
 CREATE POLICY "Allow public read published products" ON products
   FOR SELECT USING (is_published = true);
@@ -157,7 +278,7 @@ DROP POLICY IF EXISTS "Allow public read published articles" ON articles;
 CREATE POLICY "Allow public read published articles" ON articles
   FOR SELECT USING (published = true);
 
--- Service role policies allow full CRUD operations from server-side
+-- Service role policies allow full admin/server CRUD operations only
 DROP POLICY IF EXISTS "Allow service_role full access to products" ON products;
 CREATE POLICY "Allow service_role full access to products" ON products
   FOR ALL USING (auth.role() = 'service_role');
@@ -176,6 +297,26 @@ CREATE POLICY "Allow service_role full access to import jobs" ON product_import_
 
 DROP POLICY IF EXISTS "Allow service_role full access to import errors" ON product_import_errors;
 CREATE POLICY "Allow service_role full access to import errors" ON product_import_errors
+  FOR ALL USING (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Allow service_role full access to automation settings" ON automation_settings;
+CREATE POLICY "Allow service_role full access to automation settings" ON automation_settings
+  FOR ALL USING (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Allow service_role full access to pinterest connections" ON pinterest_connections;
+CREATE POLICY "Allow service_role full access to pinterest connections" ON pinterest_connections
+  FOR ALL USING (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Allow service_role full access to pinterest boards" ON pinterest_boards;
+CREATE POLICY "Allow service_role full access to pinterest boards" ON pinterest_boards
+  FOR ALL USING (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Allow service_role full access to pinterest pin jobs" ON pinterest_pin_jobs;
+CREATE POLICY "Allow service_role full access to pinterest pin jobs" ON pinterest_pin_jobs
+  FOR ALL USING (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Allow service_role full access to automation logs" ON automation_logs;
+CREATE POLICY "Allow service_role full access to automation logs" ON automation_logs
   FOR ALL USING (auth.role() = 'service_role');
 
 DROP POLICY IF EXISTS "Allow public to insert newsletter" ON newsletters;
