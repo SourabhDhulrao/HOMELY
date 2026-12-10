@@ -39,7 +39,7 @@ export const metadata: Metadata = {
       'Curated lifestyle finds, small space storage solutions, and budget-friendly home decor for Indian urban living.',
     images: [
       {
-        url: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=1200&auto=format&fit=crop',
+        url: '/brand/homely-og.png',
         width: 1200,
         height: 630,
         alt: 'HOMELY — Thoughtful Finds for Beautiful Everyday Living',
@@ -50,7 +50,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'HOMELY — Thoughtful Finds for Beautiful Everyday Living',
     description: 'Curated home decor, kitchen essentials, and practical organization for Indian homes.',
-    images: ['https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?q=80&w=1200&auto=format&fit=crop'],
+    images: ['/brand/homely-og.png'],
   },
 };
 

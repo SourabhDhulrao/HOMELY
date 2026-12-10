@@ -4,10 +4,20 @@ import React from 'react';
 import Image from 'next/image';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { HomelyLogo } from '@/components/ui/HomelyLogo';
 
 export function HeroSection() {
   return (
     <section className="relative overflow-hidden bg-ivory pt-6 pb-16 sm:pb-24 lg:pt-10 lg:pb-32">
+      {/* Soft warm lamp-inspired ambient radial highlights */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 right-[8%] w-96 h-96 rounded-full bg-amber-200/20 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 left-[4%] w-80 h-80 rounded-full bg-sage-200/25 blur-3xl"
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
           {/* Text Content */}
@@ -56,6 +66,12 @@ export function HeroSection() {
           {/* Large Lifestyle Photograph / Split layout */}
           <div className="lg:col-span-6 relative">
             <div className="relative mx-auto max-w-lg lg:max-w-none">
+              {/* Architectural double-border backdrop */}
+              <div
+                aria-hidden="true"
+                className="hidden sm:block absolute -top-3 -right-3 w-full h-full rounded-sm border border-softborder/90 bg-ivory-200/40 pointer-events-none"
+              />
+
               {/* Main Image */}
               <div className="relative aspect-[4/5] rounded-sm overflow-hidden shadow-card border border-softborder bg-ivory-200">
                 <Image
@@ -68,14 +84,19 @@ export function HeroSection() {
                 />
               </div>
 
-              {/* Floating Editorial Quote / Badge */}
-              <div className="absolute -bottom-6 -left-4 sm:-bottom-8 sm:-left-8 bg-purewhite p-4 sm:p-5 rounded-sm border border-softborder shadow-hover max-w-xs hidden sm:block">
-                <p className="font-accent italic text-lg text-charcoal leading-snug">
-                  &ldquo;Simplicity, warmth, and good taste in everyday essentials.&rdquo;
-                </p>
-                <span className="block text-[11px] text-terracotta uppercase tracking-wider font-semibold mt-2 font-sans">
-                  The HOMELY Philosophy
-                </span>
+              {/* Floating Editorial Quote / Brand Crest Badge */}
+              <div className="mt-4 sm:mt-0 sm:absolute sm:-bottom-8 sm:-left-8 bg-ivory-50/95 backdrop-blur-md p-4 sm:p-5 rounded-sm border border-softborder shadow-hover sm:max-w-sm flex items-center gap-4">
+                <div className="flex-shrink-0 pl-1 pr-3 border-r border-softborder/80">
+                  <HomelyLogo variant="light" size="xs" />
+                </div>
+                <div>
+                  <p className="font-accent italic text-base sm:text-lg text-charcoal leading-snug">
+                    &ldquo;Simplicity, warmth, and good taste in everyday essentials.&rdquo;
+                  </p>
+                  <span className="block text-[10px] text-terracotta uppercase tracking-wider font-semibold mt-1.5 font-sans">
+                    The HOMELY Philosophy
+                  </span>
+                </div>
               </div>
             </div>
           </div>

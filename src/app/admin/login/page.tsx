@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Lock, ArrowRight, AlertCircle, Shield } from 'lucide-react';
+import { Lock, ArrowRight, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { HomelyLogo } from '@/components/ui/HomelyLogo';
 
 export default function AdminLoginPage() {
   const [password, setPassword] = useState('');
@@ -48,8 +49,8 @@ export default function AdminLoginPage() {
     <div className="min-h-[80vh] flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-purewhite p-8 sm:p-10 rounded-sm border border-softborder shadow-card space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-full bg-ivory-200 flex items-center justify-center text-charcoal mx-auto">
-            <Shield className="w-6 h-6 text-terracotta" />
+          <div className="flex justify-center pb-1">
+            <HomelyLogo variant="light" size="md" priority />
           </div>
           <h1 className="font-editorial text-2xl sm:text-3xl font-medium text-charcoal">
             Editorial Studio

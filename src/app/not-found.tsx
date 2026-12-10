@@ -1,14 +1,15 @@
 import React from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
-import { Compass, ArrowRight } from 'lucide-react';
+import { HomelyLogo } from '@/components/ui/HomelyLogo';
+import { ArrowRight } from 'lucide-react';
 
 export default function NotFound() {
   return (
     <div className="py-20 sm:py-32 bg-ivory text-center px-4">
       <div className="max-w-md mx-auto space-y-6">
-        <div className="w-16 h-16 mx-auto rounded-full bg-ivory-200 border border-softborder flex items-center justify-center text-terracotta">
-          <Compass className="w-8 h-8" />
+        <div className="flex justify-center">
+          <HomelyLogo variant="light" size="md" />
         </div>
 
         <span className="text-xs uppercase tracking-widest text-warmgrey font-semibold block">

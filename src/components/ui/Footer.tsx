@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { HomelyLogo } from './HomelyLogo';
 
 export function Footer() {
   return (
@@ -8,11 +9,9 @@ export function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 lg:gap-8 pb-12 border-b border-charcoal-400/40">
           {/* Brand Col */}
           <div className="lg:col-span-2 space-y-4">
-            <Link href="/" className="inline-block">
-              <span className="font-editorial text-3xl font-semibold tracking-wider text-purewhite">
-                HOMELY
-              </span>
-              <span className="block text-[10px] tracking-[0.25em] text-sage-200 uppercase -mt-0.5 font-sans">
+            <Link href="/" aria-label="HOMELY — Everyday Living" className="inline-block">
+              <HomelyLogo variant="dark" size="lg" />
+              <span className="block text-[10px] tracking-[0.28em] text-sage-200 uppercase mt-2 font-sans">
                 Everyday Living
               </span>
             </Link>

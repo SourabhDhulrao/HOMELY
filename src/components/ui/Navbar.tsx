@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Search, Heart, Menu, X, ArrowRight } from 'lucide-react';
 import { useWishlist } from '@/context/WishlistContext';
 import { AnnouncementBar } from './AnnouncementBar';
+import { HomelyLogo } from './HomelyLogo';
 import { cn } from '@/lib/utils';
 
 export function Navbar() {
@@ -42,7 +43,7 @@ export function Navbar() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-20">
             {/* Mobile menu trigger */}
-            <div className="flex items-center lg:hidden">
+            <div className="flex items-center w-20 lg:hidden">
               <button
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
@@ -52,15 +53,14 @@ export function Navbar() {
               </button>
             </div>
 
-            {/* Brand Logo Wordmark */}
-            <div className="flex-1 lg:flex-none text-center lg:text-left">
-              <Link href="/" className="inline-block group">
-                <span className="font-editorial text-2xl sm:text-3xl font-semibold tracking-wider text-charcoal group-hover:text-terracotta transition-colors">
-                  HOMELY
-                </span>
-                <span className="block text-[10px] tracking-[0.25em] text-warmgrey uppercase -mt-1 font-sans">
-                  Everyday Living
-                </span>
+            {/* Brand Logo */}
+            <div className="flex-1 lg:flex-none flex justify-center lg:justify-start self-start">
+              <Link
+                href="/"
+                aria-label="HOMELY — Everyday Living"
+                className="inline-flex items-start focus:outline-none"
+              >
+                <HomelyLogo variant="light" size="nav" hanging priority />
               </Link>
             </div>
 
@@ -87,7 +87,7 @@ export function Navbar() {
             </nav>
 
             {/* Right Action Icons: Search & Wishlist */}
-            <div className="flex items-center space-x-3 sm:space-x-4">
+            <div className="flex items-center justify-end w-20 lg:w-auto space-x-2 sm:space-x-4">
               <button
                 onClick={() => setSearchOpen(!searchOpen)}
                 aria-label="Search products"
@@ -155,13 +155,14 @@ export function Navbar() {
             onClick={() => setMobileMenuOpen(false)}
           />
           <div className="fixed inset-y-0 left-0 max-w-xs w-full bg-ivory border-r border-softborder shadow-2xl flex flex-col p-6 z-10">
-            <div className="flex items-center justify-between pb-6 border-b border-softborder">
+            <div className="flex items-center justify-between pb-5 border-b border-softborder">
               <Link
                 href="/"
                 onClick={() => setMobileMenuOpen(false)}
-                className="font-editorial text-2xl font-semibold text-charcoal"
+                aria-label="HOMELY"
+                className="inline-flex items-center"
               >
-                HOMELY
+                <HomelyLogo variant="light" size="sm" />
               </Link>
               <button
                 onClick={() => setMobileMenuOpen(false)}

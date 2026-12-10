@@ -67,6 +67,12 @@ h1, h2, h3, h4, .font-editorial {
   border-color: #E5DED2;
 }
 
+/* Warm brand selection */
+::selection {
+  background: rgba(196, 119, 90, 0.2);
+  color: #353A32;
+}
+
 /* Reduced motion preference */
 @media (prefers-reduced-motion: reduce) {
   * {

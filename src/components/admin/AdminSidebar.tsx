@@ -15,6 +15,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { HomelyLogo } from '@/components/ui/HomelyLogo';
 
 export function AdminSidebar() {
   const pathname = usePathname();
@@ -41,10 +42,8 @@ export function AdminSidebar() {
         {/* Brand */}
         <div className="pb-4 border-b border-charcoal-400/30">
           <Link href="/admin" className="block">
-            <span className="font-editorial text-2xl font-semibold tracking-wider text-purewhite">
-              HOMELY
-            </span>
-            <span className="block text-[10px] tracking-widest text-sage-200 uppercase font-sans">
+            <HomelyLogo variant="dark" size="md" />
+            <span className="block text-[10px] tracking-widest text-sage-200 uppercase font-sans mt-2">
               Editorial Studio Admin
             </span>
           </Link>
