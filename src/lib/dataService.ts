@@ -231,11 +231,31 @@ export async function checkSupabaseTablesReady(): Promise<{
           ready: false,
           grantIssue: true,
           message:
-            'Supabase denied table permission for products. Run the GRANT statements at the bottom of supabase/schema.sql (Section 12) in your Supabase SQL Editor, and verify SUPABASE_SERVICE_ROLE_KEY in Vercel matches this project.',
+            'Supabase denied table permission for products. Run the GRANT SQL block (Section 12 of supabase/schema.sql) inside your Supabase Dashboard → SQL Editor.',
         };
       }
       return { configured: true, ready: false, message: error.message };
     }
+
+    // Verify actual write privilege non-destructively (SELECT can pass while INSERT/UPDATE is still denied)
+    const { error: writeProbeError } = await supabaseAdmin
+      .from('products')
+      .update({ updated_at: new Date().toISOString() })
+      .eq('id', '__homely_perm_check_never_exists__');
+
+    if (writeProbeError) {
+      const lower = `${writeProbeError.message || ''} ${writeProbeError.code || ''}`.toLowerCase();
+      if (writeProbeError.code === '42501' || lower.includes('permission denied')) {
+        return {
+          configured: true,
+          ready: false,
+          grantIssue: true,
+          message:
+            'Supabase allows reading products but denied writing (INSERT/UPDATE). Open Supabase Dashboard → SQL Editor and run: GRANT USAGE ON SCHEMA public TO service_role; GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;',
+        };
+      }
+    }
+
     return { configured: true, ready: true };
   } catch (e: any) {
     return {

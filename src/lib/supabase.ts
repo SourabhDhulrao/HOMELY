@@ -26,6 +26,24 @@ function inspectJwtRole(token: string): string | null {
   }
 }
 
+/**
+ * Ensures new opaque Supabase API keys (`sb_secret_...` / `sb_publishable_...`)
+ * are sent strictly in the `apikey` header rather than as `Authorization: Bearer`.
+ */
+function createKeySafeFetch(apiKey: string): typeof fetch | undefined {
+  const isOpaqueKey = apiKey.startsWith('sb_secret_') || apiKey.startsWith('sb_publishable_');
+  if (!isOpaqueKey) return undefined;
+
+  return (input, init) => {
+    const headers = new Headers(init?.headers);
+    const auth = headers.get('authorization') || '';
+    if (auth === `Bearer ${apiKey}`) {
+      headers.delete('authorization');
+    }
+    return fetch(input, { ...init, headers });
+  };
+}
+
 export function getSupabaseKeyDiagnostics(): {
   configured: boolean;
   hasUrl: boolean;
@@ -103,14 +121,23 @@ export function getSupabaseKeyDiagnostics(): {
   };
 }
 
+const anonFetch = createKeySafeFetch(supabaseAnonKey);
+const serviceFetch = createKeySafeFetch(supabaseServiceKey);
+
 // Public client (with anon / publishable key)
 export const supabase: SupabaseClient | null =
   isSupabaseConfigured && supabaseUrl && supabaseAnonKey
-    ? createClient(supabaseUrl, supabaseAnonKey)
+    ? createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        ...(anonFetch ? { global: { fetch: anonFetch } } : {}),
+      })
     : null;
 
 // Admin/Server client (strictly uses service key so missing/wrong key never silently runs as anon)
 export const supabaseAdmin: SupabaseClient | null =
   isSupabaseConfigured && supabaseUrl && supabaseServiceKey
-    ? createClient(supabaseUrl, supabaseServiceKey)
+    ? createClient(supabaseUrl, supabaseServiceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        ...(serviceFetch ? { global: { fetch: serviceFetch } } : {}),
+      })
     : null;
