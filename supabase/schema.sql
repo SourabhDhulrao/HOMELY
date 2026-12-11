@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS product_import_jobs (
   completed_at TIMESTAMPTZ
 );
 
+ALTER TABLE product_import_jobs ADD COLUMN IF NOT EXISTS submission_hash TEXT;
+ALTER TABLE product_import_jobs ADD COLUMN IF NOT EXISTS review_rows INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE product_import_jobs ADD COLUMN IF NOT EXISTS summary JSONB DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS product_import_errors (
   id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
   import_job_id TEXT NOT NULL REFERENCES product_import_jobs(id) ON DELETE CASCADE,

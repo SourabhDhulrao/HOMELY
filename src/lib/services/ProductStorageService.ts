@@ -97,6 +97,11 @@ export class ProductStorageService {
     }
 
     if (remainingFiles.length > 0) {
+      if (process.env.VERCEL) {
+        throw new Error(
+          'Supabase Storage upload failed on serverless deployment. Ensure SUPABASE_SERVICE_ROLE_KEY is configured and the "product-images" bucket is accessible, or paste an image URL directly.'
+        );
+      }
       const uploadDir = path.join(process.cwd(), 'public', 'uploads');
       await mkdir(uploadDir, { recursive: true });
 

@@ -18,8 +18,9 @@ const memorySubscribers: string[] = [];
 let memoryImportJobs: ProductImportJob[] = [];
 let memoryImportErrors: ProductImportError[] = [];
 
-// Avoid repeated seeding checks in the same warm container
+// Avoid repeated seeding & category verification roundtrips in the same warm container
 let hasAttemptedInitialSeed = false;
+let hasEnsuredCategories = false;
 
 function getReadClient() {
   return supabase || supabaseAdmin;
@@ -139,7 +140,7 @@ function isMissingTableError(error: any): boolean {
 }
 
 async function ensureCategoriesInSupabase(): Promise<void> {
-  if (!isSupabaseConfigured || !supabaseAdmin) return;
+  if (!isSupabaseConfigured || !supabaseAdmin || hasEnsuredCategories) return;
   const rows = INITIAL_CATEGORIES.map((c) => ({
     id: c.id,
     name: c.name,
@@ -148,7 +149,12 @@ async function ensureCategoriesInSupabase(): Promise<void> {
     image_url: c.image_url,
     is_active: c.is_active,
   }));
-  await supabaseAdmin.from('categories').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+  const { error } = await supabaseAdmin
+    .from('categories')
+    .upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+  if (!error) {
+    hasEnsuredCategories = true;
+  }
 }
 
 async function seedProductsIfEmptyInSupabase(): Promise<boolean> {
@@ -500,12 +506,15 @@ export async function saveProduct(
   };
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    const existingCheck = await supabaseAdmin.from('products').select('id').limit(1);
-    if (!existingCheck.error && existingCheck.data && existingCheck.data.length === 0) {
-      await seedProductsIfEmptyInSupabase();
-    } else {
-      await ensureCategoriesInSupabase();
+    if (!hasAttemptedInitialSeed) {
+      const existingCheck = await supabaseAdmin.from('products').select('id').limit(1);
+      if (!existingCheck.error && existingCheck.data && existingCheck.data.length === 0) {
+        await seedProductsIfEmptyInSupabase();
+      } else {
+        hasAttemptedInitialSeed = true;
+      }
     }
+    await ensureCategoriesInSupabase();
 
     const upsertWithFallback = async (p: Product) => {
       let res = await supabaseAdmin!
@@ -531,8 +540,15 @@ export async function saveProduct(
 
     let { error } = await upsertWithFallback(fullProduct);
 
+    if (error && (error.code === '23503' || `${error.message || ''}`.toLowerCase().includes('foreign key'))) {
+      fullProduct.import_job_id = null;
+      const retryFk = await upsertWithFallback(fullProduct);
+      error = retryFk.error;
+    }
+
     if (error && error.code === '23505' && !product.id) {
-      fullProduct.slug = `${slug}-${Date.now().toString().slice(-4)}`;
+      const randSuffix = Math.random().toString(36).substring(2, 6);
+      fullProduct.slug = `${slug}-${Date.now().toString().slice(-4)}-${randSuffix}`;
       const retrySlug = await upsertWithFallback(fullProduct);
       error = retrySlug.error;
     }
@@ -631,7 +647,14 @@ export async function findImportJobBySubmissionHash(
         .limit(1)
         .maybeSingle();
       if (!error && data) {
-        return data as ProductImportJob;
+        const isRecentProcessing =
+          data.status === 'processing' &&
+          Date.now() - new Date(data.created_at).getTime() < 60_000;
+        const hasImportedProducts =
+          ['completed', 'partial'].includes(data.status) && Number(data.successful_rows || 0) > 0;
+        if (isRecentProcessing || hasImportedProducts) {
+          return data as ProductImportJob;
+        }
       }
     } catch {
       // Fallback to memory
@@ -642,7 +665,8 @@ export async function findImportJobBySubmissionHash(
     memoryImportJobs.find(
       (j) =>
         j.submission_hash === submissionHash &&
-        ['processing', 'completed', 'partial'].includes(j.status)
+        (j.status === 'processing' ||
+          (['completed', 'partial'].includes(j.status) && Number(j.successful_rows || 0) > 0))
     ) || null
   );
 }
@@ -670,7 +694,24 @@ export async function createImportJob(
 
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      const { error } = await supabaseAdmin.from('product_import_jobs').insert(fullJob);
+      let { error } = await supabaseAdmin.from('product_import_jobs').insert(fullJob);
+      if (error && isMissingColumnOrConstraintError(error)) {
+        const coreJob = {
+          id: fullJob.id,
+          admin_user_id: fullJob.admin_user_id,
+          import_method: fullJob.import_method,
+          original_filename: fullJob.original_filename,
+          total_rows: fullJob.total_rows,
+          successful_rows: fullJob.successful_rows,
+          failed_rows: fullJob.failed_rows,
+          duplicate_rows: fullJob.duplicate_rows,
+          status: fullJob.status,
+          created_at: fullJob.created_at,
+          completed_at: fullJob.completed_at,
+        };
+        const retryCore = await supabaseAdmin.from('product_import_jobs').insert(coreJob);
+        error = retryCore.error;
+      }
       if (error && !isMissingTableError(error)) {
         console.warn('Supabase import job insert warning:', error.message);
       }
@@ -696,7 +737,16 @@ export async function updateImportJob(
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
       const { errors: _ignored, ...dbUpdates } = updated as any;
-      await supabaseAdmin.from('product_import_jobs').update(dbUpdates).eq('id', jobId);
+      const res = await supabaseAdmin.from('product_import_jobs').update(dbUpdates).eq('id', jobId);
+      if (res.error && isMissingColumnOrConstraintError(res.error)) {
+        const {
+          submission_hash: _s,
+          review_rows: _r,
+          summary: _sum,
+          ...coreUpdates
+        } = dbUpdates;
+        await supabaseAdmin.from('product_import_jobs').update(coreUpdates).eq('id', jobId);
+      }
     } catch {
       // Fallback
     }

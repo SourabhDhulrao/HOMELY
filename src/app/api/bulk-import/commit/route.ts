@@ -6,6 +6,7 @@ import { ProductImportService } from '@/lib/services/ProductImportService';
 import { BulkImportPreviewRow, ImportMethod } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   const authError = requireAdmin(request);

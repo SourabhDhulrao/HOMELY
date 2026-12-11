@@ -89,7 +89,10 @@ export class ProductImportService {
 
       const urlCheck = validateAmazonAffiliateUrl(amazonAffiliateUrl, {
         expectedPartnerTag: params.expectedPartnerTag,
-        resolvedUrl: row.resolvedUrl,
+        resolvedUrl:
+          row.resolvedUrl && amazonAffiliateUrl === row.sourceValue
+            ? row.resolvedUrl
+            : undefined,
       });
 
       if (!urlCheck.validForSave) {
@@ -107,13 +110,25 @@ export class ProductImportService {
         if (!isValidAsin(suppliedAsin)) {
           errors.push(`Invalid ASIN "${suppliedAsin}". Must be 10 alphanumeric characters.`);
         } else if (affiliateUrlAsin && suppliedAsin !== affiliateUrlAsin) {
-          errors.push(
-            `ASIN mismatch: supplied ASIN (${suppliedAsin}) does not match URL ASIN (${affiliateUrlAsin}).`
-          );
+          if (isLinkOnly) {
+            reviewReasons.push(
+              `Supplied ASIN (${suppliedAsin}) differs from link ASIN (${affiliateUrlAsin}) — verify exact variant before publishing.`
+            );
+          } else {
+            errors.push(
+              `ASIN mismatch: supplied ASIN (${suppliedAsin}) does not match URL ASIN (${affiliateUrlAsin}).`
+            );
+          }
         } else if (prodUrlAsin && suppliedAsin !== prodUrlAsin) {
-          errors.push(
-            `ASIN mismatch: supplied ASIN (${suppliedAsin}) does not match product URL ASIN (${prodUrlAsin}).`
-          );
+          if (isLinkOnly) {
+            reviewReasons.push(
+              `Supplied ASIN (${suppliedAsin}) differs from resolved link ASIN (${prodUrlAsin}) — verify exact variant before publishing.`
+            );
+          } else {
+            errors.push(
+              `ASIN mismatch: supplied ASIN (${suppliedAsin}) does not match product URL ASIN (${prodUrlAsin}).`
+            );
+          }
         }
       } else if (!urlAsin) {
         reviewReasons.push('ASIN could not be extracted — verify manually.');
@@ -202,20 +217,24 @@ export class ProductImportService {
     rows: BulkImportPreviewRow[];
     submissionToken?: string;
   }): string {
-    const fingerprint = params.submissionToken
-      ? `${params.importMethod}:${params.submissionToken}`
-      : JSON.stringify({
-          m: params.importMethod,
-          f: params.originalFilename || '',
-          r: params.rows.map((row) => ({
-            n: row.rowNumber,
-            u: row.amazon_affiliate_url,
-            a: row.asin,
-            p: row.product_name,
-            res: row.resolution,
-            sel: row.selected,
-          })),
-        });
+    const rowDigest = params.rows.map((row) => ({
+      n: row.rowNumber,
+      u: row.amazon_affiliate_url,
+      a: row.asin,
+      p: row.product_name,
+      d: row.description,
+      img: row.image_url,
+      c: row.category_id,
+      pr: row.price_amount,
+      res: row.resolution,
+      sel: row.selected,
+    }));
+    const fingerprint = JSON.stringify({
+      t: params.submissionToken || '',
+      m: params.importMethod,
+      f: params.originalFilename || '',
+      r: rowDigest,
+    });
     return crypto.createHash('sha256').update(fingerprint).digest('hex').slice(0, 32);
   }
 
@@ -305,8 +324,15 @@ export class ProductImportService {
       // Track intra-commit ASIN/URLs to prevent creating duplicates within the same run
       const committedAsins = new Set<string>();
 
+      const SAVE_CONCURRENCY = 5;
+
       for (let start = 0; start < validatedRows.length; start += BATCH_SIZE) {
         const batch = validatedRows.slice(start, start + BATCH_SIZE);
+        const rowsToSave: Array<{
+          row: BulkImportPreviewRow;
+          effectiveAsin: string;
+          needsReview: boolean;
+        }> = [];
 
         for (const row of batch) {
           if (row.imageStatus === 'missing') missingImageCount++;
@@ -353,72 +379,86 @@ export class ProductImportService {
             continue;
           }
 
-          try {
-            const isExplicitUpdate =
-              row.resolution === 'update' && Boolean(row.duplicateMatch?.id);
-            const existingMatch = isExplicitUpdate
-              ? params.existingProducts.find((p) => p.id === row.duplicateMatch?.id)
-              : undefined;
-
-            const needsReview =
-              row.reviewReasons.length > 0 ||
-              row.imageStatus === 'missing' ||
-              !row.product_name ||
-              row.affiliateStatus !== 'valid';
-
-            if (needsReview) reviewCount++;
-
-            const saved = await saveProduct({
-              id: isExplicitUpdate ? existingMatch?.id : undefined,
-              slug:
-                isExplicitUpdate && existingMatch
-                  ? existingMatch.slug
-                  : row.resolution === 'create_separate' && row.product_name
-                  ? `${row.product_name
-                      .toLowerCase()
-                      .replace(/[^a-z0-9]+/g, '-')
-                      .replace(/(^-|-$)/g, '')}-${Date.now().toString(36).slice(-4)}`
-                  : undefined,
-              name: row.product_name || existingMatch?.name || '',
-              description: row.description || existingMatch?.description || '',
-              category_id: row.category_id || existingMatch?.category_id || 'cat-1',
-              asin: effectiveAsin || existingMatch?.asin || '',
-              amazon_affiliate_url: row.amazon_affiliate_url,
-              image_url: row.image_url || existingMatch?.image_url || '',
-              image_alt: row.image_alt || row.product_name || existingMatch?.image_alt || '',
-              image_source: row.image_url
-                ? row.image_url.includes('supabase') || row.image_url.startsWith('/uploads')
-                  ? 'uploaded'
-                  : sourceType === 'amazon_link_import'
-                  ? 'amazon_creators_api'
-                  : 'csv_import'
-                : 'none',
-              image_retrieval_status: row.image_url ? 'verified' : 'missing',
-              editorial_note: row.editorial_note || existingMatch?.editorial_note || '',
-              best_for: row.best_for || existingMatch?.best_for || '',
-              featured: row.featured,
-              // CRITICAL: Imported products MUST initially be drafts (is_published: false) pending review.
-              is_published: false,
-              needs_review: needsReview,
-              review_notes: row.reviewReasons.join(' | '),
-              import_job_id: job.id,
-              source_type: sourceType,
-              price_amount: row.price_amount ?? existingMatch?.price_amount ?? null,
-              created_at: existingMatch?.created_at,
-            });
-
-            if (effectiveAsin) {
-              committedAsins.add(effectiveAsin);
-            }
-            importedProducts.push(saved);
-            successCount++;
-          } catch (err: any) {
-            rowErrorsToRecord.push({
-              row_number: row.rowNumber,
-              source_value: row.sourceValue,
-              error_message: err?.message || 'Unexpected database error while saving row.',
-            });
+          if (effectiveAsin) {
+            committedAsins.add(effectiveAsin);
           }
+
+          const needsReview =
+            row.reviewReasons.length > 0 ||
+            row.imageStatus === 'missing' ||
+            !row.product_name ||
+            row.affiliateStatus !== 'valid';
+
+          if (needsReview) reviewCount++;
+          rowsToSave.push({ row, effectiveAsin, needsReview });
+        }
+
+        for (let i = 0; i < rowsToSave.length; i += SAVE_CONCURRENCY) {
+          const slice = rowsToSave.slice(i, i + SAVE_CONCURRENCY);
+          await Promise.all(
+            slice.map(async ({ row, effectiveAsin, needsReview }) => {
+              try {
+                const isExplicitUpdate =
+                  row.resolution === 'update' && Boolean(row.duplicateMatch?.id);
+                const existingMatch = isExplicitUpdate
+                  ? params.existingProducts.find((p) => p.id === row.duplicateMatch?.id)
+                  : undefined;
+
+                const saved = await saveProduct({
+                  id: isExplicitUpdate ? existingMatch?.id : undefined,
+                  slug:
+                    isExplicitUpdate && existingMatch
+                      ? existingMatch.slug
+                      : row.resolution === 'create_separate' && row.product_name
+                      ? `${row.product_name
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/(^-|-$)/g, '')}-${Date.now().toString(36).slice(-4)}-${Math.random()
+                          .toString(36)
+                          .slice(2, 5)}`
+                      : undefined,
+                  name: row.product_name || existingMatch?.name || '',
+                  description: row.description || existingMatch?.description || '',
+                  category_id: row.category_id || existingMatch?.category_id || 'cat-1',
+                  asin: effectiveAsin || existingMatch?.asin || '',
+                  amazon_affiliate_url: row.amazon_affiliate_url,
+                  image_url: row.image_url || existingMatch?.image_url || '',
+                  image_alt: row.image_alt || row.product_name || existingMatch?.image_alt || '',
+                  image_source: row.image_url
+                    ? row.image_url.includes('supabase') || row.image_url.startsWith('/uploads')
+                      ? 'uploaded'
+                      : sourceType === 'amazon_link_import'
+                      ? 'amazon_creators_api'
+                      : 'csv_import'
+                    : 'none',
+                  image_retrieval_status: row.image_url ? 'verified' : 'missing',
+                  editorial_note: row.editorial_note || existingMatch?.editorial_note || '',
+                  best_for: row.best_for || existingMatch?.best_for || '',
+                  featured: row.featured,
+                  // CRITICAL: Imported products MUST initially be drafts (is_published: false) pending review.
+                  is_published: false,
+                  needs_review: needsReview,
+                  review_notes: row.reviewReasons.join(' | '),
+                  import_job_id: job.id,
+                  source_type: sourceType,
+                  price_amount: row.price_amount ?? existingMatch?.price_amount ?? null,
+                  created_at: existingMatch?.created_at,
+                });
+
+                importedProducts.push(saved);
+                successCount++;
+              } catch (err: any) {
+                if (effectiveAsin) {
+                  committedAsins.delete(effectiveAsin);
+                }
+                rowErrorsToRecord.push({
+                  row_number: row.rowNumber,
+                  source_value: row.sourceValue,
+                  error_message: err?.message || 'Unexpected database error while saving row.',
+                });
+              }
+            })
+          );
         }
       }
 

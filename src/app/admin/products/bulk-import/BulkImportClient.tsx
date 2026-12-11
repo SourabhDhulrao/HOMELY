@@ -2,7 +2,6 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -63,6 +62,7 @@ export function BulkImportClient({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const txtFileInputRef = useRef<HTMLInputElement>(null);
   const bulkImagesInputRef = useRef<HTMLInputElement>(null);
+  const commitBannerRef = useRef<HTMLDivElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -286,9 +286,57 @@ export function BulkImportClient({
   /* -----------------------------------------------------------------------
      PREVIEW EDITING, BULK IMAGE UPLOAD & RE-VALIDATION
   ----------------------------------------------------------------------- */
+  const rotateSubmissionToken = () => {
+    setSubmissionToken(`${Date.now()}-${Math.random().toString(36).substring(2, 8)}`);
+  };
+
+  const scrollFeedbackIntoView = () => {
+    setTimeout(() => {
+      commitBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
   const updatePreviewRow = (rowNumber: number, patch: Partial<BulkImportPreviewRow>) => {
+    rotateSubmissionToken();
     setPreviewRows((prev) =>
-      prev.map((row) => (row.rowNumber === rowNumber ? { ...row, ...patch } : row))
+      prev.map((row) => {
+        if (row.rowNumber !== rowNumber) return row;
+        const urlChanged =
+          patch.amazon_affiliate_url !== undefined &&
+          patch.amazon_affiliate_url !== row.amazon_affiliate_url;
+        const editedContentField =
+          patch.product_name !== undefined ||
+          patch.description !== undefined ||
+          patch.amazon_affiliate_url !== undefined ||
+          patch.asin !== undefined ||
+          patch.image_url !== undefined ||
+          patch.price_amount !== undefined;
+
+        const nextResolution = patch.resolution ?? row.resolution;
+        const nextRow: BulkImportPreviewRow = {
+          ...row,
+          ...patch,
+          ...(urlChanged
+            ? {
+                resolvedUrl: undefined,
+                amazon_product_url: '',
+              }
+            : {}),
+          ...(editedContentField && patch.errors === undefined
+            ? {
+                errors: [],
+                importStatus: row.importStatus === 'invalid' ? 'needs_review' : row.importStatus,
+                selected:
+                  patch.selected !== undefined
+                    ? patch.selected
+                    : nextResolution !== 'skip'
+                    ? true
+                    : false,
+              }
+            : {}),
+        };
+        return nextRow;
+      })
     );
   };
 
@@ -383,9 +431,11 @@ export function BulkImportClient({
       mode === 'all_valid'
         ? previewRows.map((r) => ({
             ...r,
-            selected: r.errors.length === 0 && r.duplicateStatus === 'none',
+            selected: r.errors.length === 0 && (r.duplicateStatus === 'none' || r.resolution !== 'skip'),
             resolution:
-              r.duplicateStatus !== 'none' ? ('skip' as DuplicateResolution) : r.resolution,
+              r.duplicateStatus !== 'none' && r.resolution === 'skip'
+                ? ('skip' as DuplicateResolution)
+                : r.resolution,
           }))
         : previewRows;
 
@@ -395,8 +445,9 @@ export function BulkImportClient({
 
     if (chosenCount === 0) {
       setErrorMsg(
-        'No eligible rows selected to import. Select valid rows or set duplicate resolution to Update Existing.'
+        'No eligible rows selected to import. Check the boxes on valid rows or change Duplicate Handling from "Skip duplicate" to "Update existing" / "Import as separate".'
       );
+      scrollFeedbackIntoView();
       return;
     }
 
@@ -411,27 +462,62 @@ export function BulkImportClient({
         body: JSON.stringify({
           rows: rowsToSubmit,
           importMethod: previewMethod,
-          originalFilename: previewFilename,
+          originalFilename:
+            previewFilename || (previewMethod === 'amazon_links' ? 'pasted-amazon-links.txt' : null),
           submissionToken,
           expectedPartnerTag: expectedPartnerTag.trim() || undefined,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Bulk import failed.');
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = null;
+      }
+
+      if (!res.ok || !data) {
+        setErrorMsg(
+          data?.error ||
+            `Import request failed (HTTP ${res.status}). If uploading large batches, please try again or check connection.`
+        );
+        scrollFeedbackIntoView();
         return;
       }
 
+      const returnedErrors: ProductImportError[] = data.errors || [];
       setCommitResult({
         job: data.job,
-        errors: data.errors || [],
+        errors: returnedErrors,
         duplicateSubmissionPrevented: Boolean(data.duplicateSubmissionPrevented),
       });
 
+      const importedCount = Number(data.job?.successful_rows || 0);
+      if (importedCount > 0) {
+        const failedRowNums = new Set(returnedErrors.map((e) => e.row_number));
+        setPreviewRows((prev) => {
+          const remaining = prev.filter((r) => {
+            const submittedRow = rowsToSubmit.find((s) => s.rowNumber === r.rowNumber);
+            const wasAttempted = Boolean(
+              submittedRow && submittedRow.selected && submittedRow.resolution !== 'skip'
+            );
+            if (!wasAttempted) return true;
+            return failedRowNums.has(r.rowNumber);
+          });
+          if (remaining.length === 0) {
+            setPreviewSummary(null);
+          }
+          return remaining;
+        });
+      }
+
+      rotateSubmissionToken();
       await refreshCatalogueAndHistory();
+      scrollFeedbackIntoView();
     } catch {
       setErrorMsg('Network error during bulk import.');
+      scrollFeedbackIntoView();
     } finally {
       setCommitting(false);
       setProgressMessage('');
@@ -447,6 +533,7 @@ export function BulkImportClient({
   };
 
   const handleSetAllDuplicates = (resolution: DuplicateResolution) => {
+    rotateSubmissionToken();
     setPreviewRows((prev) =>
       prev.map((row) =>
         row.duplicateStatus !== 'none'
@@ -827,8 +914,8 @@ export function BulkImportClient({
                     key={`${img.url}-${i}`}
                     className="flex items-center gap-2.5 p-1.5 bg-ivory-50 border border-softborder rounded-sm"
                   >
-                    <div className="relative w-9 h-9 rounded-sm overflow-hidden bg-purewhite flex-shrink-0 border border-softborder">
-                      <Image src={img.url} alt={img.name} fill sizes="36px" className="object-cover" />
+                    <div className="w-9 h-9 rounded-sm overflow-hidden bg-purewhite flex-shrink-0 border border-softborder">
+                      <img src={img.url} alt={img.name} className="w-full h-full object-cover" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-medium text-charcoal truncate">{img.name}</p>
@@ -931,18 +1018,37 @@ export function BulkImportClient({
       )}
 
       {/* ===================================================================
-          IMPORT RESULT BANNER (AFTER COMMIT)
+          IMPORT RESULT & FEEDBACK ANCHOR (AFTER COMMIT / ERRORS)
       =================================================================== */}
-      {commitResult && (
-        <div className="bg-purewhite p-6 rounded-sm border border-sage-200 shadow-card space-y-4">
+      <div ref={commitBannerRef}>
+        {errorMsg && (activeTab === 'csv' || activeTab === 'links') && (
+          <div className="mb-4 p-4 bg-terracotta-50 border border-terracotta-200 text-terracotta rounded-sm text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+        {commitResult && (
+          <div
+            className={`bg-purewhite p-6 rounded-sm border shadow-card space-y-4 ${
+              commitResult.job.successful_rows > 0
+                ? 'border-sage-200'
+                : 'border-terracotta-200'
+            }`}
+          >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-softborder">
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-6 h-6 text-sage-700" />
+              {commitResult.job.successful_rows > 0 ? (
+                <CheckCircle2 className="w-6 h-6 text-sage-700" />
+              ) : (
+                <AlertCircle className="w-6 h-6 text-terracotta" />
+              )}
               <div>
                 <h3 className="font-editorial text-xl font-medium text-charcoal">
                   {commitResult.duplicateSubmissionPrevented
                     ? 'Duplicate Submission Prevented'
-                    : 'Bulk Import Completed (Saved as Drafts)'}
+                    : commitResult.job.successful_rows > 0
+                    ? `Imported ${commitResult.job.successful_rows} Product(s) as Drafts`
+                    : 'No Products Imported — Review Errors or Duplicates'}
                 </h3>
                 <p className="text-xs text-warmgrey">
                   Job ID: <code>{commitResult.job.id}</code> — Status: <strong className="uppercase">{commitResult.job.status}</strong>
@@ -1011,7 +1117,8 @@ export function BulkImportClient({
             </div>
           )}
         </div>
-      )}
+        )}
+      </div>
 
       {/* ===================================================================
           PREVIEW & CONFIRMATION TABLE (ACTIVE FOR TAB 1 & TAB 2)
@@ -1160,8 +1267,8 @@ export function BulkImportClient({
 
                     <td className="py-3 px-3 pt-4 font-mono text-warmgrey">#{row.rowNumber}</td>
 
-                    {/* Editable Product Name */}
-                    <td className="py-3 px-3">
+                    {/* Editable Product Name & Description */}
+                    <td className="py-3 px-3 space-y-1.5">
                       <input
                         type="text"
                         value={row.product_name}
@@ -1170,10 +1277,19 @@ export function BulkImportClient({
                         }
                         placeholder={
                           previewMethod === 'amazon_links'
-                            ? 'Blank draft (complete later)'
+                            ? 'Enter product name'
                             : 'Required product title'
                         }
-                        className="w-full bg-ivory-50 border border-softborder focus:border-charcoal px-2 py-1.5 rounded-sm text-xs text-charcoal"
+                        className="w-full bg-ivory-50 border border-softborder focus:border-charcoal px-2 py-1.5 rounded-sm text-xs text-charcoal font-medium"
+                      />
+                      <textarea
+                        rows={2}
+                        value={row.description}
+                        onChange={(e) =>
+                          updatePreviewRow(row.rowNumber, { description: e.target.value })
+                        }
+                        placeholder="Description / product notes (optional)"
+                        className="w-full bg-ivory-50 border border-softborder focus:border-charcoal px-2 py-1 rounded-sm text-[11px] text-charcoal/85 resize-y"
                       />
                     </td>
 
@@ -1266,14 +1382,15 @@ export function BulkImportClient({
                     {/* Image Availability & Inline Upload */}
                     <td className="py-3 px-3 space-y-1.5">
                       <div className="flex items-center gap-2">
-                        <div className="relative w-10 h-10 rounded-sm overflow-hidden border border-softborder bg-ivory-50 flex-shrink-0 flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-sm overflow-hidden border border-softborder bg-ivory-50 flex-shrink-0 flex items-center justify-center">
                           {row.image_url ? (
-                            <Image
+                            <img
                               src={row.image_url}
                               alt={row.product_name || 'Preview'}
-                              fill
-                              sizes="40px"
-                              className="object-cover"
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.opacity = '0.25';
+                              }}
                             />
                           ) : (
                             <ImageOff className="w-4 h-4 text-warmgrey" />
@@ -1433,6 +1550,41 @@ export function BulkImportClient({
               </tbody>
             </table>
           </div>
+
+          {/* Bottom Action Footer so users don't lose edits scrolling back up */}
+          <div className="p-4 border-t border-softborder bg-ivory-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-[11px] text-charcoal/75">
+              Imported products save safely as <strong>Drafts</strong> first — click{' '}
+              <strong>Review & Publish Drafts</strong> after importing to push them live to your store.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={committing}
+                onClick={() => handleCommitImport('all_valid')}
+              >
+                Import All Valid
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={committing}
+                onClick={() => handleCommitImport('selected')}
+              >
+                {committing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                    <span>Importing...</span>
+                  </>
+                ) : (
+                  <span>
+                    Import Selected ({previewRows.filter((r) => r.selected && r.errors.length === 0 && r.resolution !== 'skip').length})
+                  </span>
+                )}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1591,14 +1743,15 @@ export function BulkImportClient({
                           </td>
 
                           <td className="py-3 px-3">
-                            <div className="relative w-12 h-12 rounded-sm overflow-hidden border border-softborder bg-ivory-50 flex items-center justify-center">
+                            <div className="w-12 h-12 rounded-sm overflow-hidden border border-softborder bg-ivory-50 flex items-center justify-center">
                               {hasImage ? (
-                                <Image
+                                <img
                                   src={prod.image_url}
                                   alt={prod.name || 'Draft'}
-                                  fill
-                                  sizes="48px"
-                                  className="object-cover"
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLImageElement).style.opacity = '0.25';
+                                  }}
                                 />
                               ) : (
                                 <ImageOff className="w-4 h-4 text-warmgrey" />

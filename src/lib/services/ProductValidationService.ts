@@ -14,6 +14,8 @@ const AMAZON_SHORTLINK_HOSTS = new Set([
   'www.amzn.to',
   'amzn.in',
   'www.amzn.in',
+  'amzn.eu',
+  'www.amzn.eu',
   'a.co',
   'link.amazon',
   'www.link.amazon',
@@ -130,6 +132,7 @@ export function isAmazonShortLinkHost(hostname: string): boolean {
     AMAZON_SHORTLINK_HOSTS.has(h) ||
     h.endsWith('.amzn.to') ||
     h.endsWith('.amzn.in') ||
+    h.endsWith('.amzn.eu') ||
     h.endsWith('.link.amazon')
   );
 }

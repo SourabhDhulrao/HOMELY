@@ -25,14 +25,28 @@ export class AmazonLinkImportService {
 
   /**
    * Parse multi-line text or .txt content into trimmed non-empty URL lines.
+   * Extracts clean http(s) URLs when pasted from Amazon app share text containing surrounding labels.
    */
   public static parseLinksText(rawText: string): string[] {
     const clean = sanitizeText(rawText, 250000);
     if (!clean) return [];
-    return clean
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !line.startsWith('#'));
+    const results: string[] = [];
+
+    for (const rawLine of clean.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+
+      const embeddedUrls = trimmed.match(/https?:\/\/[^\s,;"'<>]+/gi);
+      if (embeddedUrls && embeddedUrls.length > 0) {
+        for (const u of embeddedUrls) {
+          results.push(u.replace(/[).,;]+$/, ''));
+        }
+      } else {
+        results.push(trimmed);
+      }
+    }
+
+    return results;
   }
 
   /**
