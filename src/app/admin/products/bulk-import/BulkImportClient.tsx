@@ -85,6 +85,24 @@ export function BulkImportClient({
   const [committing, setCommitting] = useState(false);
   const [progressMessage, setProgressMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [copiedGrantSql, setCopiedGrantSql] = useState(false);
+
+  const SUPABASE_GRANT_SQL = `GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO postgres, service_role;
+GRANT SELECT ON categories, products, articles TO anon, authenticated;
+GRANT INSERT ON newsletters TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, service_role;`;
+
+  const handleCopyGrantSql = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(SUPABASE_GRANT_SQL);
+      setCopiedGrantSql(true);
+      setTimeout(() => setCopiedGrantSql(false), 2500);
+    }
+  };
 
   // Uploaded pool of images for quick assignment
   const [uploadedImagePool, setUploadedImagePool] = useState<Array<{ url: string; name: string }>>([]);
@@ -777,12 +795,21 @@ export function BulkImportClient({
 
       {/* Database Setup Warning (only shown when Vercel/Supabase permissions need attention) */}
       {dbDiagnostic && (
-        <div className="p-4 bg-terracotta-50 border border-terracotta-200 text-terracotta rounded-sm text-xs flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold">Supabase Permission Setup Needed Before Saving Products:</p>
-            <p className="text-charcoal/85">{dbDiagnostic}</p>
+        <div className="p-4 bg-terracotta-50 border border-terracotta-200 text-terracotta rounded-sm text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">Supabase Permission Setup Needed Before Saving Products:</p>
+              <p className="text-charcoal/85">{dbDiagnostic}</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={handleCopyGrantSql}
+            className="px-3 py-1.5 bg-terracotta text-purewhite rounded-sm text-[11px] font-semibold hover:bg-terracotta-600 whitespace-nowrap self-start sm:self-center"
+          >
+            {copiedGrantSql ? 'Copied SQL!' : 'Copy Supabase GRANT SQL'}
+          </button>
         </div>
       )}
 
@@ -1138,7 +1165,7 @@ export function BulkImportClient({
           </div>
 
           {commitResult.errors.length > 0 && (
-            <div className="bg-terracotta-50/40 border border-terracotta-200 rounded-sm p-3 max-h-48 overflow-y-auto space-y-1.5 text-xs">
+            <div className="bg-terracotta-50/40 border border-terracotta-200 rounded-sm p-3 max-h-64 overflow-y-auto space-y-2 text-xs">
               <p className="font-semibold text-terracotta">Row Errors & Explanations:</p>
               {commitResult.errors.map((err) => (
                 <div key={err.id} className="text-[11px] text-charcoal/85">
@@ -1146,6 +1173,27 @@ export function BulkImportClient({
                   <span className="text-warmgrey font-mono">({err.source_value})</span>
                 </div>
               ))}
+              {commitResult.errors.some((e) =>
+                e.error_message.toLowerCase().includes('permission denied')
+              ) && (
+                <div className="mt-2 p-3 bg-purewhite border border-terracotta-200 rounded-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-charcoal">
+                      Quick Fix: Copy & Run this SQL once in Supabase Dashboard → SQL Editor → Run:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyGrantSql}
+                      className="px-2.5 py-1 bg-terracotta text-purewhite rounded-sm text-[11px] font-semibold hover:bg-terracotta-600"
+                    >
+                      {copiedGrantSql ? 'Copied SQL!' : 'Copy Fix SQL'}
+                    </button>
+                  </div>
+                  <pre className="text-[10px] font-mono bg-ivory-50 p-2 rounded border border-softborder overflow-x-auto text-charcoal">
+                    {SUPABASE_GRANT_SQL}
+                  </pre>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1299,8 +1347,8 @@ export function BulkImportClient({
 
                     <td className="py-3 px-3 pt-4 font-mono text-warmgrey">#{row.rowNumber}</td>
 
-                    {/* Editable Product Name & Description */}
-                    <td className="py-3 px-3 space-y-1.5">
+                    {/* Editable Product Name */}
+                    <td className="py-3 px-3">
                       <input
                         type="text"
                         value={row.product_name}
@@ -1313,15 +1361,6 @@ export function BulkImportClient({
                             : 'Required product title'
                         }
                         className="w-full bg-ivory-50 border border-softborder focus:border-charcoal px-2 py-1.5 rounded-sm text-xs text-charcoal font-medium"
-                      />
-                      <textarea
-                        rows={2}
-                        value={row.description}
-                        onChange={(e) =>
-                          updatePreviewRow(row.rowNumber, { description: e.target.value })
-                        }
-                        placeholder="Description / product notes (optional)"
-                        className="w-full bg-ivory-50 border border-softborder focus:border-charcoal px-2 py-1 rounded-sm text-[11px] text-charcoal/85 resize-y"
                       />
                     </td>
 
