@@ -468,10 +468,10 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
 }
 
 export async function getProductById(id: string): Promise<Product | null> {
-  const readClient = getReadClient();
-  if (isSupabaseConfigured && readClient) {
+  const client = supabaseAdmin || getReadClient();
+  if (isSupabaseConfigured && client) {
     try {
-      const { data, error } = await readClient
+      const { data, error } = await client
         .from('products')
         .select('*')
         .eq('id', id)

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { isAdminRequest, requireAdmin } from '@/lib/auth';
 import { getProductById, saveProduct, deleteProduct } from '@/lib/dataService';
 import { N8nService } from '@/lib/services/N8nService';
 import { PinterestService } from '@/lib/services/PinterestService';
@@ -13,7 +13,7 @@ export async function GET(
 ) {
   try {
     const product = await getProductById(params.id);
-    if (!product) {
+    if (!product || (!product.is_published && !isAdminRequest(request))) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     }
     return NextResponse.json(product);

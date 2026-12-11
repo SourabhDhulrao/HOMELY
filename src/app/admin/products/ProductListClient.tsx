@@ -40,8 +40,8 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
   const filtered = products.filter((p) => {
     const matchesCat = catFilter === 'all' || p.category_id === catFilter || p.category_slug === catFilter;
     const matchesSearch =
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.description.toLowerCase().includes(search.toLowerCase()) ||
+      (p.name || '').toLowerCase().includes(search.toLowerCase()) ||
+      (p.description || '').toLowerCase().includes(search.toLowerCase()) ||
       p.asin?.toLowerCase().includes(search.toLowerCase());
 
     let matchesStatus = true;
@@ -80,6 +80,11 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
       setProducts(products);
       const data = await res.json().catch(() => ({}));
       alert(data.error || 'Failed to update publish status.');
+    } else {
+      const data = await res.json().catch(() => null);
+      if (data?.product) {
+        setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
+      }
     }
   };
 
@@ -336,9 +341,17 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                       <Link
                         href={`/product/${product.slug}`}
                         target="_blank"
-                        title="View live customer page"
+                        title={
+                          product.is_published
+                            ? 'View live customer page'
+                            : 'Draft only — click the DRAFT button first to publish live'
+                        }
                         aria-label="View live"
-                        className="inline-block p-1.5 text-warmgrey hover:text-charcoal transition-colors"
+                        className={`inline-block p-1.5 transition-colors ${
+                          product.is_published
+                            ? 'text-warmgrey hover:text-charcoal'
+                            : 'text-warmgrey/45 hover:text-charcoal'
+                        }`}
                       >
                         <Eye className="w-4 h-4" />
                       </Link>

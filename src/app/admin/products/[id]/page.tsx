@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { getProductById, getCategories } from '@/lib/dataService';
 import { ProductForm } from '@/components/admin/ProductForm';
 
+export const dynamic = 'force-dynamic';
+
 interface EditProductPageProps {
   params: { id: string };
 }
