@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  checkSupabaseTablesReady,
   getAllAdminProducts,
   getCategories,
   getImportHistory,
@@ -10,10 +11,11 @@ import { BulkImportClient } from './BulkImportClient';
 export const dynamic = 'force-dynamic';
 
 export default async function BulkImportPage() {
-  const [products, categories, importJobs] = await Promise.all([
+  const [products, categories, importJobs, dbStatus] = await Promise.all([
     getAllAdminProducts(),
     getCategories(),
     getImportHistory(50),
+    checkSupabaseTablesReady(),
   ]);
 
   const expectedPartnerTag = getExpectedPartnerTag();
@@ -24,6 +26,7 @@ export default async function BulkImportPage() {
       categories={categories}
       initialJobs={importJobs}
       defaultPartnerTag={expectedPartnerTag}
+      dbDiagnostic={dbStatus.configured && !dbStatus.ready ? dbStatus.message : undefined}
     />
   );
 }

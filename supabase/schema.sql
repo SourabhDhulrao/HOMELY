@@ -326,3 +326,13 @@ CREATE POLICY "Allow service_role full access to automation logs" ON automation_
 DROP POLICY IF EXISTS "Allow public to insert newsletter" ON newsletters;
 CREATE POLICY "Allow public to insert newsletter" ON newsletters
   FOR INSERT WITH CHECK (true);
+
+-- 12. Explicit Role Grants (required in newer Supabase projects for API roles)
+GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO postgres, service_role;
+GRANT SELECT ON categories, products, articles TO anon, authenticated;
+GRANT INSERT ON newsletters TO anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres, service_role;

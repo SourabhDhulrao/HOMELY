@@ -43,6 +43,7 @@ interface BulkImportClientProps {
   categories: Category[];
   initialJobs: ProductImportJob[];
   defaultPartnerTag: string;
+  dbDiagnostic?: string;
 }
 
 type ActiveTab = 'csv' | 'links' | 'review' | 'history';
@@ -52,6 +53,7 @@ export function BulkImportClient({
   categories,
   initialJobs,
   defaultPartnerTag,
+  dbDiagnostic,
 }: BulkImportClientProps) {
   const [activeTab, setActiveTab] = useState<ActiveTab>('csv');
   const [products, setProducts] = useState<Product[]>(initialProducts);
@@ -137,6 +139,25 @@ export function BulkImportClient({
       publishedProducts,
     };
   }, [jobs, products]);
+
+  // Live summary derived from current preview rows so counts reflect user edits immediately
+  const livePreviewSummary = useMemo(() => {
+    if (previewRows.length === 0) return previewSummary;
+    return {
+      totalRows: previewRows.length,
+      validRows: previewRows.filter((r) => r.importStatus === 'valid').length,
+      reviewRows: previewRows.filter((r) => r.importStatus === 'needs_review').length,
+      duplicateRows: previewRows.filter((r) => r.duplicateStatus !== 'none').length,
+      invalidRows: previewRows.filter((r) => r.importStatus === 'invalid').length,
+      missingImages: previewRows.filter((r) => !r.image_url || !r.image_url.trim()).length,
+      missingAffiliateUrls: previewRows.filter(
+        (r) =>
+          r.affiliateStatus === 'missing_url' ||
+          r.affiliateStatus === 'missing_tag' ||
+          r.affiliateStatus === 'invalid_url'
+      ).length,
+    };
+  }, [previewRows, previewSummary]);
 
   // Drafts & pending review products
   const draftQueue = useMemo(() => {
@@ -754,6 +775,17 @@ export function BulkImportClient({
         })}
       </div>
 
+      {/* Database Setup Warning (only shown when Vercel/Supabase permissions need attention) */}
+      {dbDiagnostic && (
+        <div className="p-4 bg-terracotta-50 border border-terracotta-200 text-terracotta rounded-sm text-xs flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">Supabase Permission Setup Needed Before Saving Products:</p>
+            <p className="text-charcoal/85">{dbDiagnostic}</p>
+          </div>
+        </div>
+      )}
+
       {/* Global Error / Progress Banners */}
       {errorMsg && (
         <div className="p-4 bg-terracotta-50 border border-terracotta-200 text-terracotta rounded-sm text-xs flex items-start gap-2">
@@ -1130,22 +1162,22 @@ export function BulkImportClient({
               <h3 className="font-editorial text-xl font-medium text-charcoal">
                 Import Preview & Confirmation ({previewRows.length} rows)
               </h3>
-              {previewSummary && (
+              {livePreviewSummary && (
                 <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
                   <span className="px-2 py-0.5 rounded bg-sage-100 text-sage-800 font-semibold">
-                    Valid: {previewSummary.validRows}
+                    Valid: {livePreviewSummary.validRows}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
-                    Needs Review: {previewSummary.reviewRows}
+                    Needs Review: {livePreviewSummary.reviewRows}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-ivory-200 text-charcoal font-semibold">
-                    Duplicates: {previewSummary.duplicateRows}
+                    Duplicates: {livePreviewSummary.duplicateRows}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-terracotta-100 text-terracotta font-semibold">
-                    Invalid: {previewSummary.invalidRows}
+                    Invalid: {livePreviewSummary.invalidRows}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-purewhite border border-softborder text-charcoal">
-                    Missing Images: {previewSummary.missingImages}
+                    Missing Images: {livePreviewSummary.missingImages}
                   </span>
                 </div>
               )}

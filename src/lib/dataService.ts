@@ -7,7 +7,12 @@ import {
   ProductImportJob,
   ProductImportError,
 } from './types';
-import { supabase, supabaseAdmin, isSupabaseConfigured } from './supabase';
+import {
+  supabase,
+  supabaseAdmin,
+  isSupabaseConfigured,
+  getSupabaseKeyDiagnostics,
+} from './supabase';
 
 // In-memory runtime store used when Supabase is not configured or for local fallback
 let memoryProducts: Product[] = [...INITIAL_PRODUCTS];
@@ -186,13 +191,49 @@ export async function checkSupabaseTablesReady(): Promise<{
   configured: boolean;
   ready: boolean;
   message?: string;
+  keyIssue?: boolean;
+  grantIssue?: boolean;
 }> {
-  if (!isSupabaseConfigured || !supabaseAdmin) {
+  if (!isSupabaseConfigured) {
     return { configured: false, ready: false };
   }
+
+  const keyDiag = getSupabaseKeyDiagnostics();
+  if (
+    keyDiag.serviceKeyState === 'missing_service_key' ||
+    keyDiag.serviceKeyState === 'wrong_publishable_key' ||
+    keyDiag.serviceKeyState === 'wrong_anon_jwt'
+  ) {
+    return {
+      configured: true,
+      ready: false,
+      keyIssue: true,
+      message: keyDiag.hint,
+    };
+  }
+
+  if (!supabaseAdmin) {
+    return {
+      configured: true,
+      ready: false,
+      keyIssue: true,
+      message: keyDiag.hint,
+    };
+  }
+
   try {
     const { error } = await supabaseAdmin.from('products').select('id').limit(1);
     if (error) {
+      const lower = `${error.message || ''} ${error.code || ''}`.toLowerCase();
+      if (error.code === '42501' || lower.includes('permission denied')) {
+        return {
+          configured: true,
+          ready: false,
+          grantIssue: true,
+          message:
+            'Supabase denied table permission for products. Run the GRANT statements at the bottom of supabase/schema.sql (Section 12) in your Supabase SQL Editor, and verify SUPABASE_SERVICE_ROLE_KEY in Vercel matches this project.',
+        };
+      }
       return { configured: true, ready: false, message: error.message };
     }
     return { configured: true, ready: true };
@@ -505,7 +546,17 @@ export async function saveProduct(
     updated_at: now,
   };
 
-  if (isSupabaseConfigured && supabaseAdmin) {
+  if (isSupabaseConfigured) {
+    const keyDiag = getSupabaseKeyDiagnostics();
+    if (
+      !supabaseAdmin ||
+      keyDiag.serviceKeyState === 'missing_service_key' ||
+      keyDiag.serviceKeyState === 'wrong_publishable_key' ||
+      keyDiag.serviceKeyState === 'wrong_anon_jwt'
+    ) {
+      throw new Error(keyDiag.hint);
+    }
+
     if (!hasAttemptedInitialSeed) {
       const existingCheck = await supabaseAdmin.from('products').select('id').limit(1);
       if (!existingCheck.error && existingCheck.data && existingCheck.data.length === 0) {
@@ -557,6 +608,12 @@ export async function saveProduct(
       if (isMissingTableError(error)) {
         throw new Error(
           'Supabase "products" table does not exist yet. Run supabase/schema.sql in your Supabase SQL Editor so products save permanently.'
+        );
+      }
+      const lowerMsg = `${error.message || ''}`.toLowerCase();
+      if (error.code === '42501' || lowerMsg.includes('permission denied')) {
+        throw new Error(
+          `Permission denied for table "products". Check two things: (1) Run Section 12 GRANT SQL in Supabase SQL Editor ("GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;"), and (2) Verify SUPABASE_SERVICE_ROLE_KEY in Vercel is the Secret key (sb_secret_...) for this exact Supabase project (${keyDiag.hint}).`
         );
       }
       throw new Error(`Database error while saving product: ${error.message}`);
