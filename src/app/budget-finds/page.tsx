@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import { getProducts } from '@/lib/dataService';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { BudgetClient } from './BudgetClient';
 
 export const dynamic = 'force-dynamic';
@@ -12,11 +13,14 @@ export const metadata: Metadata = {
 };
 
 export default async function BudgetFindsPage() {
-  const { products } = await getProducts();
+  const [{ products }, pinterestProfileUrl] = await Promise.all([
+    getProducts(),
+    getSavedPinterestProfileUrl(),
+  ]);
 
   return (
     <Suspense fallback={<div className="py-24 text-center text-warmgrey">Loading budget finds...</div>}>
-      <BudgetClient products={products} />
+      <BudgetClient products={products} pinterestProfileUrl={pinterestProfileUrl} />
     </Suspense>
   );
 }

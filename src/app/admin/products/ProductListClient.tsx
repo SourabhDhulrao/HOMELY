@@ -19,17 +19,263 @@ import {
   CheckCircle2,
   ImageOff,
   Upload,
+  Loader2,
+  Clock,
+  Link2,
 } from 'lucide-react';
-import { Product, Category } from '@/lib/types';
-import { formatINR, buildPinterestPinUrl, isValidAmazonIndiaUrl } from '@/lib/utils';
+import { Product, Category, PinterestPinJob } from '@/lib/types';
+import { formatINR, buildPinterestPinUrl, isValidAmazonIndiaUrl, getSiteBaseUrl } from '@/lib/utils';
 
 interface ProductListClientProps {
   initialProducts: Product[];
   categories: Category[];
+  pinterestConnected?: boolean;
+  pinterestProfileUrl?: string;
+  initialPinJobs?: PinterestPinJob[];
 }
 
-export function ProductListClient({ initialProducts, categories }: ProductListClientProps) {
+export function ProductListClient({
+  initialProducts,
+  categories,
+  pinterestConnected = false,
+  pinterestProfileUrl = '',
+  initialPinJobs = [],
+}: ProductListClientProps) {
   const [products, setProducts] = useState<Product[]>(initialProducts);
+  const [pinJobs, setPinJobs] = useState<PinterestPinJob[]>(initialPinJobs);
+  const [profileUrl, setProfileUrl] = useState<string>(pinterestProfileUrl);
+  const [pinActionLoading, setPinActionLoading] = useState<boolean>(false);
+  const [publishingProductId, setPublishingProductId] = useState<string | null>(null);
+  const [pinBanner, setPinBanner] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [bulkPinModalOpen, setBulkPinModalOpen] = useState<boolean>(false);
+  const [bulkPinConnected, setBulkPinConnected] = useState<boolean>(pinterestConnected);
+  const [bulkPinItems, setBulkPinItems] = useState<
+    Array<{
+      productId: string;
+      name: string;
+      slug: string;
+      imageUrl: string;
+      productPageUrl: string;
+      pinTitle: string;
+      pinDescription: string;
+      pinUrl: string;
+      createPinUrl: string;
+    }>
+  >([]);
+  const [bulkProfileInput, setBulkProfileInput] = useState<string>(pinterestProfileUrl);
+  const [savingPinLinks, setSavingPinLinks] = useState<boolean>(false);
+  const [singlePinUrlInput, setSinglePinUrlInput] = useState<string>('');
+  const [savingSinglePin, setSavingSinglePin] = useState<boolean>(false);
+
+  const publishedProductsList = products.filter((p) => p.is_published);
+  const publishedProductsCount = publishedProductsList.length;
+  const pinnedCount = publishedProductsList.filter((p) => Boolean(p.pinterest_pin_url)).length;
+
+  const pinJobsByProductId = new Map<string, PinterestPinJob>();
+  for (const job of pinJobs) {
+    if (!pinJobsByProductId.has(job.product_id)) {
+      pinJobsByProductId.set(job.product_id, job);
+    }
+  }
+
+  const handleOpenSinglePinModal = (product: Product) => {
+    setAffiliateModalProduct(product);
+    setSinglePinUrlInput(product.pinterest_pin_url || '');
+  };
+
+  const handleSaveSinglePinUrl = async () => {
+    if (!affiliateModalProduct) return;
+    setSavingSinglePin(true);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_pin_links',
+          items: [
+            {
+              productId: affiliateModalProduct.id,
+              pinUrl: singlePinUrlInput.trim(),
+            },
+          ],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPinBanner({
+          type: 'error',
+          message: data.error || 'Failed to save Pinterest Pin link.',
+        });
+        return;
+      }
+      if (Array.isArray(data.products)) {
+        setProducts(data.products);
+        const updated = data.products.find(
+          (p: Product) => p.id === affiliateModalProduct.id
+        );
+        if (updated) {
+          setAffiliateModalProduct(updated);
+          setSinglePinUrlInput(updated.pinterest_pin_url || '');
+        }
+      }
+      if (Array.isArray(data.jobs)) setPinJobs(data.jobs);
+      setPinBanner({
+        type: 'success',
+        message: singlePinUrlInput.trim()
+          ? `Saved live Pinterest Pin link for "${affiliateModalProduct.name}".`
+          : `Cleared Pinterest Pin link for "${affiliateModalProduct.name}".`,
+      });
+    } catch {
+      setPinBanner({
+        type: 'error',
+        message: 'Network error while saving Pinterest Pin link.',
+      });
+    } finally {
+      setSavingSinglePin(false);
+    }
+  };
+
+  const handleOpenPublishAllModal = async () => {
+    setPinActionLoading(true);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'publish_all' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPinBanner({
+          type: 'error',
+          message: data.error || 'Could not process Publish All on Pinterest.',
+        });
+        return;
+      }
+
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.jobs)) setPinJobs(data.jobs);
+
+      if (data.mode === 'api') {
+        setBulkPinConnected(true);
+        const parts: string[] = [];
+        if (data.publishedNow > 0) parts.push(`${data.publishedNow} published live now`);
+        if (data.scheduledLater > 0) parts.push(`${data.scheduledLater} scheduled in daily IST slots`);
+        if (data.alreadyPinned > 0) parts.push(`${data.alreadyPinned} already live on Pinterest`);
+        if (Array.isArray(data.skipped) && data.skipped.length > 0) {
+          parts.push(`${data.skipped.length} skipped (missing image or API issue)`);
+        }
+        setPinBanner({
+          type: 'success',
+          message: `Pinterest API Queue Updated: ${parts.join(', ') || 'No new items queued.'}`,
+        });
+      } else {
+        setBulkPinConnected(false);
+        setBulkPinItems(Array.isArray(data.items) ? data.items : []);
+        const nextProfile = typeof data.profileUrl === 'string' ? data.profileUrl : profileUrl;
+        setProfileUrl(nextProfile);
+        setBulkProfileInput(nextProfile);
+        setBulkPinModalOpen(true);
+      }
+    } catch {
+      setPinBanner({
+        type: 'error',
+        message: 'Network error while preparing Pinterest publishing.',
+      });
+    } finally {
+      setPinActionLoading(false);
+    }
+  };
+
+  const handlePublishOneOnPin = async (product: Product) => {
+    setPublishingProductId(product.id);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'publish_one', productId: product.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPinBanner({
+          type: 'error',
+          message: data.error || `Failed to process Pinterest Pin for "${product.name}".`,
+        });
+        return;
+      }
+
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.jobs)) setPinJobs(data.jobs);
+
+      if (data.mode === 'api') {
+        setBulkPinConnected(true);
+        const summary =
+          data.publishedNow > 0
+            ? `Published "${product.name}" live on Pinterest.`
+            : data.scheduledLater > 0
+            ? `Scheduled "${product.name}" into your daily IST Pinterest publishing slot.`
+            : `"${product.name}" is already pinned on Pinterest.`;
+        setPinBanner({ type: 'success', message: summary });
+      } else {
+        handleOpenSinglePinModal(product);
+      }
+    } catch {
+      setPinBanner({
+        type: 'error',
+        message: `Network error while publishing "${product.name}" on Pinterest.`,
+      });
+    } finally {
+      setPublishingProductId(null);
+    }
+  };
+
+  const handleSaveBulkPinLinks = async () => {
+    setSavingPinLinks(true);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_pin_links',
+          profileUrl: bulkProfileInput.trim(),
+          items: bulkPinItems.map((item) => ({
+            productId: item.productId,
+            pinUrl: item.pinUrl.trim(),
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPinBanner({
+          type: 'error',
+          message: data.error || 'Failed to save Pinterest Pin links.',
+        });
+        return;
+      }
+
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.jobs)) setPinJobs(data.jobs);
+      if (typeof data.profileUrl === 'string') {
+        setProfileUrl(data.profileUrl);
+        setBulkProfileInput(data.profileUrl);
+      }
+      setBulkPinModalOpen(false);
+      setPinBanner({
+        type: 'success',
+        message: `Saved live Pinterest links for ${data.updatedCount ?? bulkPinItems.length} product(s). Storefront "Show in Pin" buttons are now updated.`,
+      });
+    } catch {
+      setPinBanner({
+        type: 'error',
+        message: 'Network error while saving Pinterest links.',
+      });
+    } finally {
+      setSavingPinLinks(false);
+    }
+  };
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'needs-image' | 'needs-link'>('all');
@@ -135,6 +381,15 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleOpenPublishAllModal}
+            disabled={pinActionLoading}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#E60023] text-white rounded-sm text-xs uppercase font-medium hover:bg-[#ad081b] transition-colors shadow-sm disabled:opacity-60"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>Publish All on Pin ({pinnedCount}/{publishedProductsCount})</span>
+          </button>
           <Link
             href="/admin/products/bulk-import"
             className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-charcoal text-purewhite rounded-sm text-xs uppercase font-medium hover:bg-charcoal-600 transition-colors shadow-sm"
@@ -193,6 +448,29 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
         </div>
       </div>
 
+      {/* Pinterest Status Feedback Banner */}
+      {pinBanner && (
+        <div
+          className={`p-3.5 rounded-sm border text-xs flex items-center justify-between gap-3 ${
+            pinBanner.type === 'error'
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : pinBanner.type === 'success'
+              ? 'bg-sage-50 border-sage-200 text-sage-900'
+              : 'bg-ivory-50 border-softborder text-charcoal'
+          }`}
+        >
+          <span>{pinBanner.message}</span>
+          <button
+            type="button"
+            onClick={() => setPinBanner(null)}
+            className="text-current/70 hover:text-current p-0.5"
+            aria-label="Dismiss message"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Products Table */}
       <div className="bg-purewhite rounded-sm border border-softborder shadow-subtle overflow-hidden">
         <div className="overflow-x-auto">
@@ -205,6 +483,7 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                 <th className="py-3 px-4">Amazon Link Status</th>
                 <th className="py-3 px-4 text-center">Featured</th>
                 <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 text-center">Pinterest Pin</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -303,11 +582,10 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                       <button
                         onClick={() => handleToggleFeatured(product.id, product.featured)}
                         aria-label="Toggle featured"
-                        className={`p-1.5 rounded transition-colors ${
-                          product.featured
+                        className={`p-1.5 rounded transition-colors ${product.featured
                             ? 'text-terracotta bg-terracotta-50 hover:bg-terracotta-100'
                             : 'text-warmgrey hover:text-charcoal'
-                        }`}
+                          }`}
                       >
                         <Star className={`w-4 h-4 ${product.featured ? 'fill-current' : ''}`} />
                       </button>
@@ -316,20 +594,93 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                     <td className="py-3 px-4 text-center">
                       <button
                         onClick={() => handleTogglePublish(product.id, product.is_published)}
-                        className={`px-2.5 py-1 rounded text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                          product.is_published
+                        className={`px-2.5 py-1 rounded text-[10px] font-semibold uppercase tracking-wider transition-colors ${product.is_published
                             ? 'bg-sage-100 text-sage-800 hover:bg-sage-200'
                             : 'bg-ivory-200 text-charcoal/60 hover:bg-ivory-300'
-                        }`}
+                          }`}
                       >
                         {product.is_published ? 'Published' : 'Draft'}
                       </button>
                     </td>
 
+                    <td className="py-3 px-4 text-center whitespace-nowrap">
+                      {(() => {
+                        const rowJob = pinJobsByProductId.get(product.id);
+                        const isBusy = publishingProductId === product.id;
+
+                        if (product.pinterest_pin_url) {
+                          return (
+                            <div className="inline-flex items-center gap-1.5">
+                              <a
+                                href={product.pinterest_pin_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open live Pin on Pinterest"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm bg-[#E60023] text-white text-[10px] font-semibold uppercase tracking-wider hover:bg-[#ad081b] transition-colors"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Show in Pin</span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSinglePinModal(product)}
+                                title="Edit Pinterest Pin link"
+                                className="p-1 text-warmgrey hover:text-charcoal rounded hover:bg-ivory-100 transition-colors"
+                              >
+                                <Link2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (
+                          rowJob &&
+                          (rowJob.status === 'scheduled' || rowJob.status === 'pending_approval')
+                        ) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handlePublishOneOnPin(product)}
+                              disabled={isBusy}
+                              title="Publish or configure Pin link"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-semibold uppercase tracking-wider hover:bg-amber-100 transition-colors disabled:opacity-60"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>
+                                {rowJob.status === 'scheduled' ? 'Queued on Pin' : 'Publish on Pin'}
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handlePublishOneOnPin(product)}
+                            disabled={isBusy}
+                            title="Publish this product to Pinterest or attach its live Pin URL"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm border border-[#E60023]/40 text-[#E60023] bg-[#E60023]/5 hover:bg-[#E60023] hover:text-white text-[10px] font-semibold uppercase tracking-wider transition-colors disabled:opacity-60"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Share2 className="w-3 h-3" />
+                            )}
+                            <span>Publish on Pin</span>
+                          </button>
+                        );
+                      })()}
+                    </td>
+
                     <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                       {/* Pinterest Tools */}
                       <button
-                        onClick={() => setAffiliateModalProduct(product)}
+                        onClick={() => handleOpenSinglePinModal(product)}
                         title="Pinterest & Affiliate Creator Tools"
                         aria-label="Pinterest Tools"
                         className="inline-block p-1.5 text-terracotta hover:bg-terracotta-50 rounded transition-colors"
@@ -347,11 +698,10 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                             : 'Draft only — click the DRAFT button first to publish live'
                         }
                         aria-label="View live"
-                        className={`inline-block p-1.5 transition-colors ${
-                          product.is_published
+                        className={`inline-block p-1.5 transition-colors ${product.is_published
                             ? 'text-warmgrey hover:text-charcoal'
                             : 'text-warmgrey/45 hover:text-charcoal'
-                        }`}
+                          }`}
                       >
                         <Eye className="w-4 h-4" />
                       </Link>
@@ -435,7 +785,7 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                 href={buildPinterestPinUrl({
                   url: typeof window !== 'undefined'
                     ? `${window.location.origin}/product/${affiliateModalProduct.slug}`
-                    : `https://homelyliving.in/product/${affiliateModalProduct.slug}`,
+                    : `${getSiteBaseUrl()}/product/${affiliateModalProduct.slug}`,
                   media: affiliateModalProduct.image_url,
                   description: `${affiliateModalProduct.name} — ${affiliateModalProduct.editorial_note}`,
                 })}
@@ -469,6 +819,51 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                 <span>{copiedCaption ? 'Caption & Tags Copied!' : 'Copy Pin Caption & Tags'}</span>
               </button>
 
+              {/* Live Pinterest Pin URL Management */}
+              <div className="p-3 bg-ivory-50 rounded-sm border border-softborder space-y-2">
+                <label className="block text-[11px] uppercase tracking-wider font-semibold text-charcoal">
+                  Live Pinterest Pin URL (for Customer &ldquo;Show in Pin&rdquo;)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    value={singlePinUrlInput}
+                    onChange={(e) => setSinglePinUrlInput(e.target.value)}
+                    placeholder="https://www.pinterest.com/pin/1234567890/"
+                    className="flex-1 bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-2.5 py-1.5 rounded-sm text-xs text-charcoal font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveSinglePinUrl}
+                    disabled={savingSinglePin}
+                    className="px-3 py-1.5 bg-charcoal text-purewhite rounded-sm text-[11px] font-semibold hover:bg-charcoal/90 transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {savingSinglePin ? 'Saving...' : 'Save Pin URL'}
+                  </button>
+                </div>
+                {affiliateModalProduct.pinterest_pin_url ? (
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-sage font-medium inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Active &ldquo;Show in Pin&rdquo; link saved
+                    </span>
+                    <a
+                      href={affiliateModalProduct.pinterest_pin_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#E60023] font-semibold hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Show in Pin</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-warmgrey">
+                    Click &ldquo;Pin Directly to Pinterest&rdquo; above, publish it to your board, then paste its Pinterest Pin URL here.
+                  </p>
+                )}
+              </div>
+
               {/* Direct Test Link */}
               <a
                 href={affiliateModalProduct.amazon_affiliate_url}
@@ -479,6 +874,137 @@ export function ProductListClient({ initialProducts, categories }: ProductListCl
                 <span>Test Amazon India Destination</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Bulk Publish All Products on Pinterest Modal */}
+      {bulkPinModalOpen && (
+        <div className="fixed inset-0 z-50 bg-charcoal/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-purewhite rounded-sm border border-softborder shadow-elevated max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-start justify-between p-5 border-b border-softborder bg-ivory-50">
+              <div className="space-y-1">
+                <h3 className="font-editorial text-xl font-medium text-charcoal">
+                  Publish All Products on Pinterest ({bulkPinItems.length} Published)
+                </h3>
+                <p className="text-xs text-charcoal/70">
+                  {bulkPinConnected
+                    ? 'Your Pinterest Business account is connected.'
+                    : 'Pinterest OAuth API is waiting for app approval. Create each Pin directly on Pinterest below and paste its live Pin URL so customer “Show in Pin” buttons open your Pins directly.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkPinModalOpen(false)}
+                aria-label="Close bulk Pin modal"
+                className="text-warmgrey hover:text-charcoal p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {/* Fallback HOMELY Pinterest Profile / Board URL */}
+              <div className="p-4 bg-ivory-50 border border-softborder rounded-sm space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-charcoal uppercase tracking-wider">
+                    HOMELY Pinterest Profile or Board URL (Fallback for Show in Pin)
+                  </label>
+                  <Link
+                    href="/admin/automation"
+                    className="text-[11px] text-terracotta font-semibold hover:underline"
+                  >
+                    Connect Pinterest API in Automation Center &rarr;
+                  </Link>
+                </div>
+                <input
+                  type="url"
+                  value={bulkProfileInput}
+                  onChange={(e) => setBulkProfileInput(e.target.value)}
+                  placeholder="https://www.pinterest.com/yourhomelyboard/"
+                  className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal font-mono"
+                />
+                <p className="text-[11px] text-warmgrey">
+                  Any product without an individual Pin URL below will link its &ldquo;Show in Pin&rdquo; button here instead.
+                </p>
+              </div>
+
+              {/* Per-Product Pinterest Composer + Live URL Table */}
+              <div className="space-y-3">
+                {bulkPinItems.map((item, idx) => (
+                  <div
+                    key={item.productId}
+                    className="p-3.5 bg-purewhite border border-softborder rounded-sm flex flex-col sm:flex-row sm:items-center gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 sm:w-64 flex-shrink-0">
+                      <div className="relative w-12 h-12 rounded overflow-hidden border border-softborder bg-ivory-50 flex-shrink-0">
+                        {item.imageUrl ? (
+                          <Image
+                            src={item.imageUrl}
+                            alt={item.name}
+                            fill
+                            sizes="48px"
+                            className="object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-warmgrey">
+                            <ImageOff className="w-4 h-4" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-charcoal truncate">{item.name}</p>
+                        <p className="text-[10px] text-warmgrey truncate">/{item.slug}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <input
+                        type="url"
+                        value={item.pinUrl}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setBulkPinItems((prev) =>
+                            prev.map((row, rIdx) =>
+                              rIdx === idx ? { ...row, pinUrl: next } : row
+                            )
+                          );
+                        }}
+                        placeholder="Paste live https://www.pinterest.com/pin/... URL"
+                        className="flex-1 bg-ivory-50 border border-softborder focus:border-charcoal focus:outline-none px-2.5 py-2 rounded-sm text-xs text-charcoal font-mono"
+                      />
+                      <a
+                        href={item.createPinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#E60023] text-white rounded-sm text-[11px] font-semibold hover:bg-[#ad081b] transition-colors whitespace-nowrap"
+                      >
+                        <span>Pin on Pinterest</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-softborder bg-ivory-50 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setBulkPinModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium text-charcoal border border-softborder rounded-sm bg-purewhite hover:bg-ivory-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveBulkPinLinks}
+                disabled={savingPinLinks}
+                className="inline-flex items-center gap-1.5 px-5 py-2 bg-charcoal text-purewhite text-xs font-semibold uppercase tracking-wider rounded-sm hover:bg-charcoal/90 disabled:opacity-60"
+              >
+                {savingPinLinks && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{savingPinLinks ? 'Saving Pin Links...' : 'Save All Pin Links'}</span>
+              </button>
             </div>
           </div>
         </div>

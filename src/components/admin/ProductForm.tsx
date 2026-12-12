@@ -59,6 +59,7 @@ export function ProductForm({ initialProduct, categories, isEdit = false }: Prod
     featured: initialProduct?.featured ?? false,
     is_published: initialProduct?.is_published ?? true,
     source_type: initialProduct?.source_type || 'manual',
+    pinterest_pin_url: initialProduct?.pinterest_pin_url || '',
   });
 
   const [saving, setSaving] = useState(false);
@@ -217,6 +218,7 @@ export function ProductForm({ initialProduct, categories, isEdit = false }: Prod
       const primaryImage = formData.image_url || formData.images[0] || '';
       const payload = {
         ...formData,
+        pinterest_pin_url: formData.pinterest_pin_url.trim(),
         image_url: primaryImage,
         images: formData.images.length > 0 ? formData.images : (primaryImage ? [primaryImage] : []),
         price_amount: formData.price_amount !== '' ? parseFloat(formData.price_amount.toString()) : null,
@@ -652,6 +654,24 @@ export function ProductForm({ initialProduct, categories, isEdit = false }: Prod
               />
               <span>Mark as Featured Homepage Find</span>
             </label>
+
+            <div className="pt-2 border-t border-softborder/70">
+              <label className="block text-[11px] uppercase tracking-wider font-semibold text-charcoal mb-1.5">
+                Pinterest Pin URL (Show in Pin)
+              </label>
+              <input
+                type="url"
+                value={formData.pinterest_pin_url}
+                onChange={(e) =>
+                  setFormData({ ...formData, pinterest_pin_url: e.target.value })
+                }
+                placeholder="https://www.pinterest.com/pin/1234567890/"
+                className="w-full bg-ivory-50 border border-softborder focus:border-charcoal focus:outline-none text-charcoal text-xs p-2.5 rounded-sm font-mono"
+              />
+              <p className="text-[10px] text-warmgrey mt-1">
+                Optional live Pinterest Pin link for this product&apos;s Show in Pin button.
+              </p>
+            </div>
           </div>
         </div>
       </div>

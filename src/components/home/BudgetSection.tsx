@@ -9,11 +9,12 @@ import { cn } from '@/lib/utils';
 
 interface BudgetSectionProps {
   products: Product[];
+  pinterestProfileUrl?: string;
 }
 
 type BudgetTier = 'under-299' | 'under-499' | 'under-999' | 'under-1499';
 
-export function BudgetSection({ products }: BudgetSectionProps) {
+export function BudgetSection({ products, pinterestProfileUrl }: BudgetSectionProps) {
   const [activeTier, setActiveTier] = useState<BudgetTier>('under-499');
 
   // Filter ONLY products with verified current prices
@@ -88,7 +89,11 @@ export function BudgetSection({ products }: BudgetSectionProps) {
         {currentProducts.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
             {currentProducts.map((product) => (
-              <ProductCard key={product.id} product={product} />
+              <ProductCard
+                key={product.id}
+                product={product}
+                pinterestProfileUrl={pinterestProfileUrl}
+              />
             ))}
           </div>
         ) : (

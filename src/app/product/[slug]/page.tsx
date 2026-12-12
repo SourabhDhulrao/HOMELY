@@ -4,7 +4,8 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getProductBySlug, getProducts } from '@/lib/dataService';
-import { formatINR } from '@/lib/utils';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import { formatINR, getSiteBaseUrl } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { PinterestButton } from '@/components/ui/PinterestButton';
@@ -49,7 +50,10 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
   }
 
   // Related products from the same category
-  const { products: allProducts } = await getProducts();
+  const [{ products: allProducts }, pinterestProfileUrl] = await Promise.all([
+    getProducts(),
+    getSavedPinterestProfileUrl(),
+  ]);
   const related = allProducts
     .filter((p) => p.category_id === product.category_id && p.id !== product.id)
     .slice(0, 4);
@@ -92,7 +96,9 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
             <div className="flex items-center justify-between p-3.5 bg-purewhite rounded-sm border border-softborder text-xs">
               <span className="text-charcoal/80 font-medium">Love this aesthetic find?</span>
               <PinterestButton
-                url={`https://homelyliving.in/product/${product.slug}`}
+                pinUrl={product.pinterest_pin_url}
+                fallbackProfileUrl={pinterestProfileUrl}
+                url={`${getSiteBaseUrl()}/product/${product.slug}`}
                 media={product.image_url}
                 description={`${product.name} — Recommended on HOMELY`}
                 size="sm"
@@ -222,7 +228,11 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
               {related.map((rel) => (
-                <ProductCard key={rel.id} product={rel} />
+                <ProductCard
+                  key={rel.id}
+                  product={rel}
+                  pinterestProfileUrl={pinterestProfileUrl}
+                />
               ))}
             </div>
           </section>

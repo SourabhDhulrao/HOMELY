@@ -13,6 +13,7 @@ import {
   isSupabaseConfigured,
   getSupabaseKeyDiagnostics,
 } from './supabase';
+import { getPinterestPinJobs } from './services/AutomationStoreService';
 
 // In-memory runtime store used when Supabase is not configured or for local fallback
 let memoryProducts: Product[] = [...INITIAL_PRODUCTS];
@@ -50,6 +51,23 @@ function enrichProduct(item: any): Product {
       : item.image_url && String(item.image_url).trim().length > 0
       ? [item.image_url]
       : [];
+
+  const rawSpecs =
+    item.specs && typeof item.specs === 'object' && !Array.isArray(item.specs)
+      ? { ...item.specs }
+      : undefined;
+  const specPinUrl =
+    rawSpecs && typeof rawSpecs._pinterest_pin_url === 'string'
+      ? rawSpecs._pinterest_pin_url
+      : '';
+  if (rawSpecs && '_pinterest_pin_url' in rawSpecs) {
+    delete rawSpecs._pinterest_pin_url;
+  }
+  const cleanSpecs = rawSpecs && Object.keys(rawSpecs).length > 0 ? rawSpecs : undefined;
+  const pinUrl =
+    (typeof item.pinterest_pin_url === 'string' ? item.pinterest_pin_url.trim() : '') ||
+    specPinUrl.trim();
+
   return {
     ...item,
     image_url: typeof item.image_url === 'string' ? item.image_url : '',
@@ -62,9 +80,47 @@ function enrichProduct(item: any): Product {
     ai_description_generated: Boolean(item.ai_description_generated),
     needs_review: Boolean(item.needs_review),
     review_notes: item.review_notes || '',
+    pinterest_pin_url: pinUrl || undefined,
+    specs: cleanSpecs,
     category_name: item.category_name || cat?.name || 'Home Decor',
     category_slug: item.category_slug || cat?.slug || 'home-decor',
   };
+}
+
+function buildSpecsPayload(product: Product): Record<string, any> | null {
+  const base =
+    product.specs && typeof product.specs === 'object' ? { ...product.specs } : {};
+  if (product.pinterest_pin_url && product.pinterest_pin_url.trim()) {
+    base._pinterest_pin_url = product.pinterest_pin_url.trim();
+  } else {
+    delete base._pinterest_pin_url;
+  }
+  return Object.keys(base).length > 0 ? base : null;
+}
+
+async function attachPublishedPinUrls(items: Product[]): Promise<Product[]> {
+  if (items.length === 0) return items;
+  try {
+    const jobs = await getPinterestPinJobs(500);
+    const pinUrlByProduct = new Map<string, string>();
+    for (const job of jobs) {
+      if (job.status !== 'published' || !job.pinterest_pin_id) continue;
+      if (pinUrlByProduct.has(job.product_id)) continue;
+      const rawId = String(job.pinterest_pin_id).trim();
+      const url = rawId.startsWith('http://') || rawId.startsWith('https://')
+        ? rawId
+        : `https://www.pinterest.com/pin/${rawId}/`;
+      pinUrlByProduct.set(job.product_id, url);
+    }
+
+    return items.map((p) => {
+      if (p.pinterest_pin_url && p.pinterest_pin_url.trim()) return p;
+      const jobPinUrl = pinUrlByProduct.get(p.id);
+      return jobPinUrl ? { ...p, pinterest_pin_url: jobPinUrl } : p;
+    });
+  } catch {
+    return items;
+  }
 }
 
 function toSupabaseProductRow(
@@ -101,7 +157,7 @@ function toSupabaseProductRow(
   if (mode === 'extended' || mode === 'full' || mode === 'automation') {
     row.images = product.images && product.images.length > 0 ? product.images : [];
     row.editorial_label = product.editorial_label || null;
-    row.specs = product.specs || null;
+    row.specs = buildSpecsPayload(product);
   }
 
   if (mode === 'full' || mode === 'automation') {
@@ -406,7 +462,8 @@ export async function getProducts(
     }
   }
 
-  return { products: filtered, total: filtered.length };
+  const enrichedWithPins = await attachPublishedPinUrls(filtered);
+  return { products: enrichedWithPins, total: enrichedWithPins.length };
 }
 
 export async function getAllAdminProducts(): Promise<Product[]> {
@@ -424,16 +481,16 @@ export async function getAllAdminProducts(): Promise<Product[]> {
               .from('products')
               .select('*')
               .order('created_at', { ascending: false });
-            return (seededData || []).map(enrichProduct);
+            return attachPublishedPinUrls((seededData || []).map(enrichProduct));
           }
         }
-        return data.map(enrichProduct);
+        return attachPublishedPinUrls(data.map(enrichProduct));
       }
     } catch {
       // Fallback
     }
   }
-  return getMemoryProductsList();
+  return attachPublishedPinUrls(getMemoryProductsList());
 }
 
 export async function getProductBySlug(slug: string): Promise<Product | null> {
@@ -446,7 +503,8 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
         .eq('slug', slug)
         .maybeSingle();
       if (!error && data) {
-        return enrichProduct(data);
+        const [withPin] = await attachPublishedPinUrls([enrichProduct(data)]);
+        return withPin;
       }
       if (!error && !data) {
         const adminCheck = supabaseAdmin
@@ -455,7 +513,10 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
         if (adminCheck && !adminCheck.error && adminCheck.data && adminCheck.data.length === 0) {
           await seedProductsIfEmptyInSupabase();
           const retry = await readClient.from('products').select('*').eq('slug', slug).maybeSingle();
-          if (retry.data) return enrichProduct(retry.data);
+          if (retry.data) {
+            const [withPin] = await attachPublishedPinUrls([enrichProduct(retry.data)]);
+            return withPin;
+          }
         }
         return null;
       }
@@ -464,7 +525,9 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
     }
   }
   const found = getMemoryProductsList().find((p) => p.slug === slug);
-  return found || null;
+  if (!found) return null;
+  const [withPin] = await attachPublishedPinUrls([found]);
+  return withPin;
 }
 
 export async function getProductById(id: string): Promise<Product | null> {
@@ -477,7 +540,8 @@ export async function getProductById(id: string): Promise<Product | null> {
         .eq('id', id)
         .maybeSingle();
       if (!error && data) {
-        return enrichProduct(data);
+        const [withPin] = await attachPublishedPinUrls([enrichProduct(data)]);
+        return withPin;
       }
       if (!error && !data) {
         return null;
@@ -487,7 +551,9 @@ export async function getProductById(id: string): Promise<Product | null> {
     }
   }
   const found = getMemoryProductsList().find((p) => p.id === id);
-  return found || null;
+  if (!found) return null;
+  const [withPin] = await attachPublishedPinUrls([found]);
+  return withPin;
 }
 
 export async function saveProduct(
@@ -562,6 +628,7 @@ export async function saveProduct(
     price_last_updated: product.price_amount ? product.price_last_updated || now : null,
     editorial_label: product.editorial_label,
     specs: product.specs,
+    pinterest_pin_url: product.pinterest_pin_url ? product.pinterest_pin_url.trim() : undefined,
     created_at: product.created_at || now,
     updated_at: now,
   };

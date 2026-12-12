@@ -48,6 +48,7 @@ export type Product = {
   updated_at: string;
   editorial_label?: string; // e.g. "Editor's Pick", "Space Saver", "Under ₹499"
   specs?: Record<string, string>;
+  pinterest_pin_url?: string; // Live published Pinterest Pin URL (https://www.pinterest.com/pin/...)
 };
 
 export type Article = {

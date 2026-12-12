@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getArticleBySlug, getArticles, getProducts } from '@/lib/dataService';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { ProductCard } from '@/components/ui/ProductCard';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
@@ -41,7 +42,10 @@ export default async function ArticleDetailPage({ params }: ArticlePageProps) {
   }
 
   // Fetch featured products mentioned in this article
-  const { products: allProducts } = await getProducts();
+  const [{ products: allProducts }, pinterestProfileUrl] = await Promise.all([
+    getProducts(),
+    getSavedPinterestProfileUrl(),
+  ]);
   const featuredProducts = allProducts.filter((p) =>
     article.featured_product_ids?.includes(p.id)
   );
@@ -83,7 +87,8 @@ export default async function ArticleDetailPage({ params }: ArticlePageProps) {
 
           <div className="pt-2 flex items-center justify-center sm:justify-start gap-3">
             <PinterestButton
-              url={`https://homelyliving.in/journal/${article.slug}`}
+              fallbackProfileUrl={pinterestProfileUrl}
+              url={`/journal/${article.slug}`}
               media={article.cover_image}
               description={`${article.title} — HOMELY Journal`}
               size="sm"
@@ -155,7 +160,11 @@ export default async function ArticleDetailPage({ params }: ArticlePageProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {featuredProducts.map((prod) => (
-                <ProductCard key={prod.id} product={prod} />
+                <ProductCard
+                  key={prod.id}
+                  product={prod}
+                  pinterestProfileUrl={pinterestProfileUrl}
+                />
               ))}
             </div>
           </section>

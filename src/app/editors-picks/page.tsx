@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { getProducts } from '@/lib/dataService';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { formatINR } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
@@ -18,7 +19,10 @@ export const metadata: Metadata = {
 };
 
 export default async function EditorsPicksPage() {
-  const { products } = await getProducts();
+  const [{ products }, pinterestProfileUrl] = await Promise.all([
+    getProducts(),
+    getSavedPinterestProfileUrl(),
+  ]);
   const picks = products.filter((p) => p.featured || p.editorial_label?.includes('Pick'));
 
   return (
@@ -144,7 +148,9 @@ export default async function EditorsPicksPage() {
                     </Button>
 
                     <PinterestButton
-                      url={`https://homelyliving.in/product/${product.slug}`}
+                      pinUrl={product.pinterest_pin_url}
+                      fallbackProfileUrl={pinterestProfileUrl}
+                      url={`/product/${product.slug}`}
                       media={product.image_url}
                       description={`${product.name} — Recommended by HOMELY`}
                       size="sm"

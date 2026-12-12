@@ -6,9 +6,10 @@ import { ProductCard } from '@/components/ui/ProductCard';
 
 interface TrendingFindsProps {
   products: Product[];
+  pinterestProfileUrl?: string;
 }
 
-export function TrendingFinds({ products }: TrendingFindsProps) {
+export function TrendingFinds({ products, pinterestProfileUrl }: TrendingFindsProps) {
   // Display top trending/featured picks
   const displayProducts = products.slice(0, 8);
 
@@ -35,7 +36,12 @@ export function TrendingFinds({ products }: TrendingFindsProps) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
           {displayProducts.map((product, idx) => (
-            <ProductCard key={product.id} product={product} priority={idx < 4} />
+            <ProductCard
+              key={product.id}
+              product={product}
+              priority={idx < 4}
+              pinterestProfileUrl={pinterestProfileUrl}
+            />
           ))}
         </div>
       </div>

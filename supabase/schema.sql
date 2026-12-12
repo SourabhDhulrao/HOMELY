@@ -102,6 +102,7 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS image_license_info TEXT DEFAULT ''
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_retrieval_status TEXT DEFAULT 'missing';
 ALTER TABLE products ADD COLUMN IF NOT EXISTS allow_publish_without_image BOOLEAN DEFAULT FALSE;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS ai_description_generated BOOLEAN DEFAULT FALSE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS pinterest_pin_url TEXT DEFAULT '';
 
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_source_type_check;
 ALTER TABLE products ADD CONSTRAINT products_source_type_check

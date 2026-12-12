@@ -1,4 +1,4 @@
-import { getProductById } from '../dataService';
+import { getProductById, saveProduct } from '../dataService';
 import { PinterestBoard, PinterestConnection, PinterestPinJob, Product } from '../types';
 import { AiContentService } from './AiContentService';
 import {
@@ -39,7 +39,7 @@ export function getPinterestOAuthRedirectUri(origin?: string): string {
 }
 
 export function getSiteBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://homelyliving.in').replace(/\/+$/, '');
+  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://homely-beta-seven.vercel.app').replace(/\/+$/, '');
 }
 
 function toAbsoluteImageUrl(imageUrl: string): string {
@@ -574,6 +574,18 @@ export class PinterestService {
           retry_count: retriesUsed,
           last_error: null,
         });
+
+        try {
+          const prod = await getProductById(publishedJob.product_id);
+          if (prod) {
+            await saveProduct({
+              ...prod,
+              pinterest_pin_url: `https://www.pinterest.com/pin/${pinId}/`,
+            });
+          }
+        } catch {
+          // Pin job already recorded cleanly
+        }
 
         await logAutomationEvent({
           event_type: 'pinterest_pin_published',

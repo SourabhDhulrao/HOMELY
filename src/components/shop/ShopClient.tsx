@@ -11,9 +11,14 @@ import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 interface ShopClientProps {
   initialProducts: Product[];
   categories: Category[];
+  pinterestProfileUrl?: string;
 }
 
-export function ShopClient({ initialProducts, categories }: ShopClientProps) {
+export function ShopClient({
+  initialProducts,
+  categories,
+  pinterestProfileUrl,
+}: ShopClientProps) {
   const searchParams = useSearchParams();
   const initialCategory = searchParams.get('category') || 'all';
   const initialSearch = searchParams.get('search') || '';
@@ -283,7 +288,11 @@ export function ShopClient({ initialProducts, categories }: ShopClientProps) {
             {filteredProducts.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-7">
                 {filteredProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} />
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    pinterestProfileUrl={pinterestProfileUrl}
+                  />
                 ))}
               </div>
             ) : (

@@ -1,44 +1,89 @@
 'use client';
 
 import React from 'react';
-import { buildPinterestPinUrl } from '@/lib/utils';
-import { Bookmark } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface PinterestButtonProps {
-  url: string;
-  media: string;
-  description: string;
+  pinUrl?: string;
+  fallbackProfileUrl?: string;
+  label?: string;
+  url?: string;
+  media?: string;
+  description?: string;
   className?: string;
   size?: 'sm' | 'md';
 }
 
-export function PinterestButton({
-  url,
-  media,
-  description,
-  className,
-  size = 'md',
-}: PinterestButtonProps) {
-  const pinUrl = buildPinterestPinUrl({ url, media, description });
+function normalizeHref(raw?: string): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(www\.)?(pinterest\.com|pin\.it)\//i.test(trimmed)) {
+    return `https://${trimmed.replace(/^\/+/, '')}`;
+  }
+  return '';
+}
 
+function PinterestMark({ className }: { className?: string }) {
   return (
-    <a
-      href={pinUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label="Save to Pinterest"
-      className={cn(
-        'inline-flex items-center gap-1.5 bg-[#E60023] text-purewhite rounded-sm font-medium hover:bg-[#c9001f] transition-colors shadow-sm',
-        size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-2 text-xs sm:text-sm',
-        className
-      )}
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
     >
-      <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-        <path d="M12 0C5.373 0 0 5.372 0 12c0 5.084 3.163 9.426 7.627 11.174-.105-.949-.2-2.405.042-3.441.218-.937 1.407-5.965 1.407-5.965s-.359-.719-.359-1.782c0-1.668.967-2.914 2.171-2.914 1.023 0 1.518.769 1.518 1.69 0 1.029-.655 2.568-.994 3.995-.283 1.194.599 2.169 1.777 2.169 2.133 0 3.772-2.249 3.772-5.495 0-2.873-2.064-4.882-5.012-4.882-3.414 0-5.418 2.561-5.418 5.207 0 1.031.397 2.138.893 2.738.098.119.112.224.083.345-.09.375-.291 1.199-.334 1.365-.053.225-.172.271-.401.165-1.495-.69-2.433-2.878-2.433-4.646 0-3.776 2.748-7.252 7.92-7.252 4.158 0 7.392 2.967 7.392 6.923 0 4.135-2.607 7.462-6.233 7.462-1.214 0-2.354-.629-2.758-1.379l-.749 2.848c-.269 1.045-1.004 2.352-1.498 3.146 1.123.345 2.306.535 3.538.535 6.627 0 12-5.373 12-12 0-6.628-5.373-12-12-12z" />
-      </svg>
-      <span>Pin it</span>
-    </a>
+      <path d="M12.017 2C6.486 2 2 6.486 2 12.017c0 4.239 2.636 7.865 6.357 9.317-.088-.792-.167-2.008.035-2.874.183-.782 1.178-4.996 1.178-4.996s-.3-.602-.3-1.491c0-1.396.81-2.439 1.818-2.439.857 0 1.271.644 1.271 1.416 0 .862-.549 2.152-.832 3.347-.237 1.001.502 1.817 1.488 1.817 1.787 0 3.161-1.884 3.161-4.603 0-2.406-1.729-4.089-4.199-4.089-2.86 0-4.539 2.145-4.539 4.362 0 .864.333 1.79.749 2.294.082.1.094.188.07.289-.076.317-.246 1.001-.279 1.14-.044.185-.145.224-.336.135-1.253-.583-2.037-2.415-2.037-3.887 0-3.164 2.299-6.071 6.628-6.071 3.479 0 6.183 2.48 6.183 5.794 0 3.457-2.18 6.238-5.205 6.238-1.016 0-1.972-.528-2.299-1.152l-.625 2.382c-.226.871-.837 1.963-1.246 2.629.939.29 1.936.447 2.968.447 5.531 0 10.017-4.486 10.017-10.017C22.034 6.486 17.548 2 12.017 2z" />
+    </svg>
   );
 }
 
+export function PinterestButton({
+  pinUrl,
+  fallbackProfileUrl,
+  label = 'Show in Pin',
+  className,
+  size = 'md',
+}: PinterestButtonProps) {
+  const targetUrl = normalizeHref(pinUrl) || normalizeHref(fallbackProfileUrl);
+  const sizeClasses =
+    size === 'sm' ? 'px-3 py-1.5 text-xs gap-1.5' : 'px-4 py-2 text-sm gap-2';
+
+  if (!targetUrl) {
+    return (
+      <span
+        aria-disabled="true"
+        title="Pinterest Pin link is not added for this item yet"
+        className={cn(
+          'inline-flex items-center font-medium tracking-wide rounded-sm transition-colors',
+          'bg-warmcream/80 text-charcoal/55 border border-softborder cursor-default select-none',
+          sizeClasses,
+          className
+        )}
+      >
+        <PinterestMark className={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+        <span>Pin Coming Soon</span>
+      </span>
+    );
+  }
+
+  return (
+    <a
+      href={targetUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${label} on Pinterest`}
+      title="Open on Pinterest"
+      className={cn(
+        'inline-flex items-center font-medium tracking-wide rounded-sm transition-all',
+        'bg-[#E60023] text-white hover:bg-[#ad081b] shadow-sm',
+        sizeClasses,
+        className
+      )}
+    >
+      <PinterestMark className={size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+      <span>{label}</span>
+      <ExternalLink className={size === 'sm' ? 'w-3 h-3 opacity-85' : 'w-3.5 h-3.5 opacity-85'} />
+    </a>
+  );
+}

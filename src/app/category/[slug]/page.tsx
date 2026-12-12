@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getCategoryBySlug, getCategories, getProducts } from '@/lib/dataService';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { ProductCard } from '@/components/ui/ProductCard';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
@@ -31,9 +32,10 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
 }
 
 export default async function CategoryPage({ params }: CategoryPageProps) {
-  const [category, productsRes] = await Promise.all([
+  const [category, productsRes, pinterestProfileUrl] = await Promise.all([
     getCategoryBySlug(params.slug),
     getProducts({ category: params.slug }),
+    getSavedPinterestProfileUrl(),
   ]);
 
   if (!category) {
@@ -74,7 +76,8 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
 
               <div className="pt-2 flex flex-wrap items-center gap-4">
                 <PinterestButton
-                  url={`https://homelyliving.in/category/${category.slug}`}
+                  fallbackProfileUrl={pinterestProfileUrl}
+                  url={`/category/${category.slug}`}
                   media={category.image_url}
                   description={`Curated ${category.name} collection for modern Indian homes.`}
                 />
@@ -110,7 +113,11 @@ export default async function CategoryPage({ params }: CategoryPageProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
               {products.map((product) => (
-                <ProductCard key={product.id} product={product} />
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  pinterestProfileUrl={pinterestProfileUrl}
+                />
               ))}
             </div>
           </div>

@@ -8,9 +8,10 @@ import { Button } from '@/components/ui/Button';
 
 interface EditorsPicksSectionProps {
   products: Product[];
+  pinterestProfileUrl?: string;
 }
 
-export function EditorsPicksSection({ products }: EditorsPicksSectionProps) {
+export function EditorsPicksSection({ products, pinterestProfileUrl }: EditorsPicksSectionProps) {
   // Select products marked as featured / with editorial notes
   const picks = products
     .filter((p) => p.featured || p.editorial_label?.includes('Pick'))
@@ -100,13 +101,27 @@ export function EditorsPicksSection({ products }: EditorsPicksSectionProps) {
               </div>
 
               {/* CTAs */}
-              <div className="pt-4 border-t border-softborder flex items-center justify-between gap-3">
-                <Link
-                  href={`/product/${item.slug}`}
-                  className="text-xs font-semibold uppercase text-charcoal hover:text-terracotta transition-colors"
-                >
-                  Full Story
-                </Link>
+              <div className="pt-4 border-t border-softborder flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <Link
+                    href={`/product/${item.slug}`}
+                    className="text-xs font-semibold uppercase text-charcoal hover:text-terracotta transition-colors"
+                  >
+                    Full Story
+                  </Link>
+                  {(item.pinterest_pin_url || pinterestProfileUrl) && (
+                    <a
+                      href={item.pinterest_pin_url || pinterestProfileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open on Pinterest"
+                      className="text-[11px] font-semibold bg-[#E60023] text-white hover:bg-[#ad081b] px-2 py-1 rounded-sm inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                    >
+                      <span>Show in Pin</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  )}
+                </div>
 
                 <Button
                   href={item.amazon_affiliate_url}

@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS: AutomationSettings = {
 // In-memory fallback stores when Supabase is not configured or tables haven't been migrated yet
 let memorySettings: AutomationSettings = { ...DEFAULT_SETTINGS };
 let memoryPinterestConnection: PinterestConnection | null = null;
+let memoryPinterestProfileUrl: string = (process.env.NEXT_PUBLIC_PINTEREST_PROFILE_URL || '').trim();
 let memoryPinterestBoards: PinterestBoard[] = [];
 let memoryPinJobs: PinterestPinJob[] = [];
 let memoryAutomationLogs: AutomationLog[] = [];
@@ -226,6 +227,92 @@ export async function disconnectPinterestConnection(): Promise<void> {
   }
   memoryPinterestConnection = null;
   memoryPinterestBoards = [];
+}
+
+export function normalizePinterestUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const withProto = trimmed.startsWith('http://') || trimmed.startsWith('https://')
+      ? trimmed
+      : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    const host = parsed.hostname.toLowerCase();
+    const isPinterest =
+      host === 'pinterest.com' ||
+      host.endsWith('.pinterest.com') ||
+      host === 'pinterest.in' ||
+      host.endsWith('.pinterest.in') ||
+      host === 'pin.it';
+    return isPinterest ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function getSavedPinterestProfileUrl(): Promise<string> {
+  const envProfile = normalizePinterestUrl(process.env.NEXT_PUBLIC_PINTEREST_PROFILE_URL || '');
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { data: profileRow } = await supabaseAdmin
+        .from('pinterest_connections')
+        .select('username')
+        .eq('id', 'profile_config')
+        .maybeSingle();
+      if (profileRow?.username) {
+        const normalized = normalizePinterestUrl(profileRow.username);
+        if (normalized) return normalized;
+      }
+
+      const { data: oauthRow } = await supabaseAdmin
+        .from('pinterest_connections')
+        .select('username, status')
+        .eq('id', 'default')
+        .maybeSingle();
+      if (oauthRow?.status === 'connected' && oauthRow?.username) {
+        return `https://www.pinterest.com/${String(oauthRow.username).replace(/^@/, '')}/`;
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  if (memoryPinterestConnection?.status === 'connected' && memoryPinterestConnection.username) {
+    return `https://www.pinterest.com/${memoryPinterestConnection.username.replace(/^@/, '')}/`;
+  }
+  return memoryPinterestProfileUrl || envProfile;
+}
+
+export async function savePinterestProfileUrl(rawUrl: string): Promise<string> {
+  const normalized = rawUrl.trim() ? normalizePinterestUrl(rawUrl) : '';
+  if (rawUrl.trim() && !normalized) {
+    throw new Error('Pinterest profile/board URL must be a valid pinterest.com or pin.it link.');
+  }
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      if (!normalized) {
+        await supabaseAdmin.from('pinterest_connections').delete().eq('id', 'profile_config');
+      } else {
+        await supabaseAdmin.from('pinterest_connections').upsert({
+          id: 'profile_config',
+          pinterest_user_id: 'profile_override',
+          username: normalized,
+          account_type: 'PROFILE_URL',
+          access_token_encrypted: '',
+          refresh_token_encrypted: null,
+          status: 'disconnected',
+          updated_at: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  memoryPinterestProfileUrl = normalized;
+  return normalized;
 }
 
 export async function getPinterestBoards(): Promise<PinterestBoard[]> {

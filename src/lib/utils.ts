@@ -51,7 +51,7 @@ export function isValidAmazonIndiaUrl(urlString: string): boolean {
  */
 export function buildAmazonAffiliateUrl(rawUrl: string, asin?: string): string {
   const partnerTag = process.env.NEXT_PUBLIC_AMAZON_PARTNER_TAG || "homelyindia-21";
-  
+
   if (!rawUrl && asin) {
     return `https://www.amazon.in/dp/${asin}?tag=${partnerTag}`;
   }
@@ -82,6 +82,10 @@ export function buildAmazonAffiliateUrl(rawUrl: string, asin?: string): string {
   }
 }
 
+export function getSiteBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://homely-beta-seven.vercel.app').replace(/\/+$/, '');
+}
+
 /**
  * Generate Pinterest Pin URL for viral discovery
  */
@@ -91,10 +95,12 @@ export function buildPinterestPinUrl(params: {
   description: string;
 }): string {
   const base = "https://pinterest.com/pin/create/button/";
+  const siteBase = getSiteBaseUrl();
+  const resolvedUrl = params.url.startsWith('/') ? `${siteBase}${params.url}` : params.url;
   const searchParams = new URLSearchParams({
-    url: params.url,
+    url: resolvedUrl,
     media: params.media,
-    description: `${params.description} — Discovered on HOMELY (homelyliving.in)`,
+    description: `${params.description} — Discovered on HOMELY`,
   });
   return `${base}?${searchParams.toString()}`;
 }

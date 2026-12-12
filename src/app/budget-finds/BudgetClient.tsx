@@ -10,9 +10,10 @@ import { cn } from '@/lib/utils';
 
 interface BudgetClientProps {
   products: Product[];
+  pinterestProfileUrl?: string;
 }
 
-export function BudgetClient({ products }: BudgetClientProps) {
+export function BudgetClient({ products, pinterestProfileUrl }: BudgetClientProps) {
   const searchParams = useSearchParams();
   const initialTier = searchParams.get('tier') || 'all';
   const [activeTier, setActiveTier] = useState<string>(initialTier);
@@ -117,7 +118,11 @@ export function BudgetClient({ products }: BudgetClientProps) {
           {filteredProducts.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
               {filteredProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  pinterestProfileUrl={pinterestProfileUrl}
+                />
               ))}
             </div>
           ) : (

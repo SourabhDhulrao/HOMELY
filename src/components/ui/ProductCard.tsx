@@ -12,9 +12,14 @@ import { EditorialBadge } from './EditorialBadge';
 interface ProductCardProps {
   product: Product;
   priority?: boolean;
+  pinterestProfileUrl?: string;
 }
 
-export function ProductCard({ product, priority = false }: ProductCardProps) {
+export function ProductCard({
+  product,
+  priority = false,
+  pinterestProfileUrl,
+}: ProductCardProps) {
   const { isInWishlist, toggleWishlist } = useWishlist();
   const wishlisted = isInWishlist(product.id);
 
@@ -101,14 +106,28 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
         </div>
 
         {/* Action Row */}
-        <div className="pt-3 border-t border-softborder/60 flex items-center justify-between gap-2 mt-auto">
-          <Link
-            href={`/product/${product.slug}`}
-            className="text-xs font-semibold text-charcoal hover:text-terracotta inline-flex items-center gap-1 transition-colors uppercase tracking-wider"
-          >
-            <span>View Product</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
+        <div className="pt-3 border-t border-softborder/60 flex flex-wrap items-center justify-between gap-2 mt-auto">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Link
+              href={`/product/${product.slug}`}
+              className="text-xs font-semibold text-charcoal hover:text-terracotta inline-flex items-center gap-1 transition-colors uppercase tracking-wider"
+            >
+              <span>View Product</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </Link>
+            {(product.pinterest_pin_url || pinterestProfileUrl) && (
+              <a
+                href={product.pinterest_pin_url || pinterestProfileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open on Pinterest"
+                className="text-[11px] font-semibold bg-[#E60023] text-white hover:bg-[#ad081b] px-2 py-1 rounded-sm inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <span>Show in Pin</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            )}
+          </div>
 
           {hasValidAmazonUrl ? (
             <a

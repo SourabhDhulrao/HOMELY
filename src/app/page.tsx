@@ -1,5 +1,6 @@
 import React from 'react';
 import { getProducts, getCategories, getArticles } from '@/lib/dataService';
+import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { HeroSection } from '@/components/home/HeroSection';
 import { CategoryCards } from '@/components/home/CategoryCards';
 import { TrendingFinds } from '@/components/home/TrendingFinds';
@@ -12,10 +13,11 @@ import { NewsletterSignup } from '@/components/ui/NewsletterSignup';
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const [productsRes, categories, articles] = await Promise.all([
+  const [productsRes, categories, articles, pinterestProfileUrl] = await Promise.all([
     getProducts({ onlyFeatured: false }),
     getCategories(),
     getArticles(),
+    getSavedPinterestProfileUrl(),
   ]);
 
   const products = productsRes.products;
@@ -24,9 +26,9 @@ export default async function HomePage() {
     <>
       <HeroSection />
       <CategoryCards categories={categories} />
-      <TrendingFinds products={products} />
-      <BudgetSection products={products} />
-      <EditorsPicksSection products={products} />
+      <TrendingFinds products={products} pinterestProfileUrl={pinterestProfileUrl} />
+      <BudgetSection products={products} pinterestProfileUrl={pinterestProfileUrl} />
+      <EditorsPicksSection products={products} pinterestProfileUrl={pinterestProfileUrl} />
       <OrganizationGrid />
       <JournalPreview articles={articles} />
       <NewsletterSignup />
