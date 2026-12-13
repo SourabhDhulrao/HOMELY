@@ -1,10 +1,10 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
-import { getProducts } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import { getCachedProducts as getProducts } from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { BudgetClient } from './BudgetClient';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'Budget Finds Under ₹299, ₹499, ₹999 & ₹1,499 | HOMELY',

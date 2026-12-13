@@ -1,6 +1,10 @@
 import React from 'react';
-import { getProducts, getCategories, getArticles } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import {
+  getCachedProducts as getProducts,
+  getCachedCategories as getCategories,
+  getCachedArticles as getArticles,
+} from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { HeroSection } from '@/components/home/HeroSection';
 import { CategoryCards } from '@/components/home/CategoryCards';
 import { TrendingFinds } from '@/components/home/TrendingFinds';
@@ -10,7 +14,7 @@ import { OrganizationGrid } from '@/components/home/OrganizationGrid';
 import { JournalPreview } from '@/components/home/JournalPreview';
 import { NewsletterSignup } from '@/components/ui/NewsletterSignup';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export default async function HomePage() {
   const [productsRes, categories, articles, pinterestProfileUrl] = await Promise.all([

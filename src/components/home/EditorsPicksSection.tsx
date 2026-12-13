@@ -64,7 +64,7 @@ export function EditorsPicksSection({ products, pinterestProfileUrl }: EditorsPi
                 <div className="flex items-center justify-between text-xs text-warmgrey mb-2 font-medium">
                   <span>{item.category_name}</span>
                   {item.price_amount ? (
-                    <span className="font-semibold text-charcoal text-sm">
+                    <span className="font-price font-bold text-charcoal text-[15px]">
                       {formatINR(item.price_amount)}
                     </span>
                   ) : (

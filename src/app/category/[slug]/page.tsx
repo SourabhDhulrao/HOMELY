@@ -3,14 +3,28 @@ import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getCategoryBySlug, getCategories, getProducts } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import {
+  getCachedCategoryBySlug as getCategoryBySlug,
+  getCachedCategories as getCategories,
+  getCachedProducts as getProducts,
+} from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { ProductCard } from '@/components/ui/ProductCard';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  try {
+    const categories = await getCategories();
+    return categories.map((c) => ({ slug: c.slug }));
+  } catch {
+    return [];
+  }
+}
 
 interface CategoryPageProps {
   params: { slug: string };

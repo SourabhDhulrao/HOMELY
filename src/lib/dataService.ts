@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS, INITIAL_ARTICLES } from './sampleData';
 import {
   Product,
@@ -100,19 +101,46 @@ function buildSpecsPayload(product: Product): Record<string, any> | null {
 
 async function attachPublishedPinUrls(items: Product[]): Promise<Product[]> {
   if (items.length === 0) return items;
+  const missingPinIds = items
+    .filter((p) => !(p.pinterest_pin_url && p.pinterest_pin_url.trim()))
+    .map((p) => p.id);
+  if (missingPinIds.length === 0) return items;
+
   try {
-    const jobs = await getPinterestPinJobs(500);
     const pinUrlByProduct = new Map<string, string>();
-    for (const job of jobs) {
-      if (job.status !== 'published' || !job.pinterest_pin_id) continue;
-      if (pinUrlByProduct.has(job.product_id)) continue;
-      const rawId = String(job.pinterest_pin_id).trim();
-      const url = rawId.startsWith('http://') || rawId.startsWith('https://')
-        ? rawId
-        : `https://www.pinterest.com/pin/${rawId}/`;
-      pinUrlByProduct.set(job.product_id, url);
+    if (isSupabaseConfigured && supabaseAdmin && missingPinIds.length <= 50) {
+      const { data, error } = await supabaseAdmin
+        .from('pinterest_pin_jobs')
+        .select('product_id, pinterest_pin_id')
+        .eq('status', 'published')
+        .in('product_id', missingPinIds)
+        .not('pinterest_pin_id', 'is', null);
+      if (!error && data) {
+        for (const row of data) {
+          if (!row.pinterest_pin_id || pinUrlByProduct.has(row.product_id)) continue;
+          const rawId = String(row.pinterest_pin_id).trim();
+          const url =
+            rawId.startsWith('http://') || rawId.startsWith('https://')
+              ? rawId
+              : `https://www.pinterest.com/pin/${rawId}/`;
+          pinUrlByProduct.set(row.product_id, url);
+        }
+      }
+    } else {
+      const jobs = await getPinterestPinJobs(500);
+      for (const job of jobs) {
+        if (job.status !== 'published' || !job.pinterest_pin_id) continue;
+        if (pinUrlByProduct.has(job.product_id)) continue;
+        const rawId = String(job.pinterest_pin_id).trim();
+        const url =
+          rawId.startsWith('http://') || rawId.startsWith('https://')
+            ? rawId
+            : `https://www.pinterest.com/pin/${rawId}/`;
+        pinUrlByProduct.set(job.product_id, url);
+      }
     }
 
+    if (pinUrlByProduct.size === 0) return items;
     return items.map((p) => {
       if (p.pinterest_pin_url && p.pinterest_pin_url.trim()) return p;
       const jobPinUrl = pinUrlByProduct.get(p.id);
@@ -528,6 +556,36 @@ export async function getProductBySlug(slug: string): Promise<Product | null> {
   if (!found) return null;
   const [withPin] = await attachPublishedPinUrls([found]);
   return withPin;
+}
+
+export async function getRelatedProducts(
+  categoryId: string,
+  excludeProductId: string,
+  limit = 4
+): Promise<Product[]> {
+  const readClient = getReadClient();
+  if (isSupabaseConfigured && readClient) {
+    try {
+      const { data, error } = await readClient
+        .from('products')
+        .select('*')
+        .eq('is_published', true)
+        .eq('category_id', categoryId)
+        .neq('id', excludeProductId)
+        .order('featured', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (!error && data) {
+        return attachPublishedPinUrls(data.map(enrichProduct));
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  const memRelated = getMemoryProductsList()
+    .filter((p) => p.is_published && p.category_id === categoryId && p.id !== excludeProductId)
+    .slice(0, limit);
+  return attachPublishedPinUrls(memRelated);
 }
 
 export async function getProductById(id: string): Promise<Product | null> {
@@ -1194,3 +1252,15 @@ export async function addNewsletterSubscriber(
     message: 'Thank you for joining our circle. Thoughtful finds will arrive occasionally.',
   };
 }
+
+/* =========================================================================
+   REQUEST-DEDUPLICATED STOREFRONT READERS (React cache())
+========================================================================= */
+
+export const getCachedProducts = cache(getProducts);
+export const getCachedProductBySlug = cache(getProductBySlug);
+export const getCachedRelatedProducts = cache(getRelatedProducts);
+export const getCachedCategories = cache(getCategories);
+export const getCachedCategoryBySlug = cache(getCategoryBySlug);
+export const getCachedArticles = cache(getArticles);
+export const getCachedArticleBySlug = cache(getArticleBySlug);

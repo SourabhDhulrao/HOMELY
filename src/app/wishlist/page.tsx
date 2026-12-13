@@ -89,7 +89,7 @@ export default function WishlistPage() {
                       <div className="flex items-center justify-between text-xs text-warmgrey mb-1">
                         <span>{product.category_name}</span>
                         {product.price_amount ? (
-                          <span className="font-semibold text-charcoal">
+                          <span className="font-price font-bold text-charcoal text-sm">
                             {formatINR(product.price_amount)}
                           </span>
                         ) : (

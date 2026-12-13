@@ -76,7 +76,7 @@ export function WishlistDrawer() {
                         {item.name}
                       </Link>
                     </h4>
-                    <p className="text-[11px] text-warmgrey mt-0.5">
+                    <p className="font-price text-xs font-semibold text-charcoal mt-0.5">
                       {item.price_amount ? formatINR(item.price_amount) : 'Check Amazon for price'}
                     </p>
                     <div className="flex items-center gap-3 mt-2">

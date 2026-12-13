@@ -4,9 +4,12 @@ import { Providers } from '@/components/Providers';
 import { Navbar } from '@/components/ui/Navbar';
 import { Footer } from '@/components/ui/Footer';
 import { WishlistDrawer } from '@/components/ui/WishlistDrawer';
+import { getSiteBaseUrl } from '@/lib/utils';
+
+const siteBaseUrl = getSiteBaseUrl();
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://homelyliving.in'),
+  metadataBase: new URL(siteBaseUrl),
   title: {
     default: 'HOMELY — Thoughtful Finds for Beautiful Everyday Living',
     template: '%s | HOMELY',
@@ -32,7 +35,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    url: 'https://homelyliving.in',
+    url: siteBaseUrl,
     siteName: 'HOMELY',
     title: 'HOMELY — Thoughtful Finds for Beautiful Everyday Living',
     description:
@@ -61,6 +64,17 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://m.media-amazon.com" />
+        <link rel="dns-prefetch" href="https://images-na.ssl-images-amazon.com" />
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;0,700;1,400;1,600&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+        />
+      </head>
       <body className="bg-ivory text-charcoal min-h-screen flex flex-col font-sans">
         <Providers>
           <Navbar />

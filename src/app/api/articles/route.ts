@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { getArticles, saveArticle, getAllAdminArticles } from '@/lib/dataService';
 
 export async function GET(request: NextRequest) {
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
     }
 
     const saved = await saveArticle(body);
+    revalidatePath('/', 'layout');
     return NextResponse.json({ success: true, article: saved });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

@@ -2,8 +2,10 @@ import React from 'react';
 import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
-import { getArticles } from '@/lib/dataService';
+import { getCachedArticles as getArticles } from '@/lib/dataService';
 import { ArrowRight, Clock, BookOpen } from 'lucide-react';
+
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'The HOMELY Journal — Thoughtful Living & Organizing Ideas',

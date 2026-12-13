@@ -3,12 +3,18 @@ import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getArticleBySlug, getArticles, getProducts } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import {
+  getCachedArticleBySlug as getArticleBySlug,
+  getCachedArticles as getArticles,
+  getCachedProducts as getProducts,
+} from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { ProductCard } from '@/components/ui/ProductCard';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { Clock, ChevronRight, ArrowLeft } from 'lucide-react';
+
+export const revalidate = 60;
 
 interface ArticlePageProps {
   params: { slug: string };

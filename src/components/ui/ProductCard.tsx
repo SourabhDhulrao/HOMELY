@@ -84,7 +84,7 @@ export function ProductCard({
           <div className="flex items-center justify-between text-xs text-warmgrey mb-1.5 font-medium">
             <span>{product.category_name || 'Home & Living'}</span>
             {product.price_amount !== null ? (
-              <span className="text-charcoal font-semibold text-sm">
+              <span className="font-price text-charcoal font-bold text-[15px]">
                 {formatINR(product.price_amount)}
               </span>
             ) : (

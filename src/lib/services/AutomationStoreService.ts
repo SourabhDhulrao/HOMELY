@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { isSupabaseConfigured, supabaseAdmin } from '../supabase';
 import {
   AutomationLog,
@@ -256,21 +257,18 @@ export async function getSavedPinterestProfileUrl(): Promise<string> {
   const envProfile = normalizePinterestUrl(process.env.NEXT_PUBLIC_PINTEREST_PROFILE_URL || '');
   if (isSupabaseConfigured && supabaseAdmin) {
     try {
-      const { data: profileRow } = await supabaseAdmin
+      const { data: rows } = await supabaseAdmin
         .from('pinterest_connections')
-        .select('username')
-        .eq('id', 'profile_config')
-        .maybeSingle();
+        .select('id, username, status')
+        .in('id', ['profile_config', 'default']);
+
+      const profileRow = rows?.find((r: any) => r.id === 'profile_config');
       if (profileRow?.username) {
         const normalized = normalizePinterestUrl(profileRow.username);
         if (normalized) return normalized;
       }
 
-      const { data: oauthRow } = await supabaseAdmin
-        .from('pinterest_connections')
-        .select('username, status')
-        .eq('id', 'default')
-        .maybeSingle();
+      const oauthRow = rows?.find((r: any) => r.id === 'default');
       if (oauthRow?.status === 'connected' && oauthRow?.username) {
         return `https://www.pinterest.com/${String(oauthRow.username).replace(/^@/, '')}/`;
       }
@@ -284,6 +282,8 @@ export async function getSavedPinterestProfileUrl(): Promise<string> {
   }
   return memoryPinterestProfileUrl || envProfile;
 }
+
+export const getCachedPinterestProfileUrl = cache(getSavedPinterestProfileUrl);
 
 export async function savePinterestProfileUrl(rawUrl: string): Promise<string> {
   const normalized = rawUrl.trim() ? normalizePinterestUrl(rawUrl) : '';

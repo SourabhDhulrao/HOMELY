@@ -1,10 +1,13 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
-import { getProducts, getCategories } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import {
+  getCachedProducts as getProducts,
+  getCachedCategories as getCategories,
+} from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { ShopClient } from '@/components/shop/ShopClient';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: 'Shop All Curated Finds | HOMELY',

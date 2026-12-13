@@ -3,8 +3,12 @@ import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getProductBySlug, getProducts } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import {
+  getCachedProductBySlug as getProductBySlug,
+  getCachedProducts,
+  getCachedRelatedProducts,
+} from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { formatINR, getSiteBaseUrl } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
@@ -22,7 +26,17 @@ import {
   Info,
 } from 'lucide-react';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  try {
+    const { products } = await getCachedProducts();
+    return products.slice(0, 100).map((p) => ({ slug: p.slug }));
+  } catch {
+    return [];
+  }
+}
 
 interface ProductPageProps {
   params: { slug: string };
@@ -49,14 +63,11 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
     notFound();
   }
 
-  // Related products from the same category
-  const [{ products: allProducts }, pinterestProfileUrl] = await Promise.all([
-    getProducts(),
+  // Related products from the same category (lightweight 4-row query)
+  const [related, pinterestProfileUrl] = await Promise.all([
+    getCachedRelatedProducts(product.category_id, product.id, 4),
     getSavedPinterestProfileUrl(),
   ]);
-  const related = allProducts
-    .filter((p) => p.category_id === product.category_id && p.id !== product.id)
-    .slice(0, 4);
 
   return (
     <div className="py-8 sm:py-12 bg-ivory">
@@ -120,7 +131,7 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
               <div className="flex items-baseline gap-3 mb-4">
                 {product.price_amount !== null ? (
                   <>
-                    <span className="font-editorial text-3xl font-semibold text-charcoal">
+                    <span className="font-price text-3xl sm:text-[34px] font-bold text-charcoal leading-none">
                       {formatINR(product.price_amount)}
                     </span>
                     <span className="text-xs text-warmgrey">

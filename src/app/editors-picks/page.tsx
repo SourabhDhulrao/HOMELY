@@ -2,15 +2,15 @@ import React from 'react';
 import { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
-import { getProducts } from '@/lib/dataService';
-import { getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
+import { getCachedProducts as getProducts } from '@/lib/dataService';
+import { getCachedPinterestProfileUrl as getSavedPinterestProfileUrl } from '@/lib/services/AutomationStoreService';
 import { formatINR } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { AffiliateNotice } from '@/components/ui/AffiliateNotice';
 import { PinterestButton } from '@/components/ui/PinterestButton';
 import { ExternalLink, Sparkles, CheckCircle2, ImageOff } from 'lucide-react';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Editor's Verified Recommendations | HOMELY",
@@ -77,7 +77,7 @@ export default async function EditorsPicksPage() {
                     <div className="flex items-center justify-between text-xs text-warmgrey mb-2 font-medium">
                       <span>{product.category_name}</span>
                       {product.price_amount ? (
-                        <span className="text-base font-semibold text-charcoal">
+                        <span className="font-price text-lg font-bold text-charcoal">
                           {formatINR(product.price_amount)}
                         </span>
                       ) : (
