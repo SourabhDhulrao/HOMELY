@@ -1,11 +1,14 @@
 import { NextRequest } from 'next/server';
-import { getAllAdminProducts, getCategories, getProductById } from '../dataService';
+import { getAllAdminProducts, getCategories, getProductById, saveProduct } from '../dataService';
 import { AiContentService } from './AiContentService';
 import { AmazonEnrichmentService } from './AmazonEnrichmentService';
 import { AmazonLinkImportService } from './AmazonLinkImportService';
 import {
   getAutomationSettings,
+  getPinterestPinJobs,
   logAutomationEvent,
+  normalizePinterestUrl,
+  savePinterestPinJob,
   updateAutomationSettings,
 } from './AutomationStoreService';
 import {
@@ -13,7 +16,7 @@ import {
   timingSafeSecretEquals,
   verifyWebhookSignature,
 } from './CryptoService';
-import { PinterestService } from './PinterestService';
+import { getSiteBaseUrl, PinterestService } from './PinterestService';
 import { ProductImportService } from './ProductImportService';
 
 export function getN8nSharedSecret(): string {
@@ -231,6 +234,77 @@ export class N8nService {
       case 'dispatch_pins': {
         const dispatchRes = await PinterestService.dispatchDueScheduledPins();
         return { ok: true, ...dispatchRes };
+      }
+
+      case 'record_pin_url': {
+        const productId = String(body.productId || '').trim();
+        const rawPinUrl = String(body.pinUrl || body.pin_url || '').trim();
+        const pinIdOnly = String(body.pinId || body.pinterestPinId || '').trim();
+        const resolvedRawUrl =
+          rawPinUrl ||
+          (pinIdOnly ? `https://www.pinterest.com/pin/${pinIdOnly.replace(/^\D*|\D*$/g, '') || pinIdOnly}/` : '');
+
+        if (!productId || !resolvedRawUrl) {
+          throw new Error('productId and pinUrl (or pinId) are required.');
+        }
+
+        const normalizedPinUrl = normalizePinterestUrl(resolvedRawUrl);
+        if (!normalizedPinUrl) {
+          throw new Error(`Invalid Pinterest Pin URL: "${resolvedRawUrl}"`);
+        }
+
+        const existing = await getProductById(productId);
+        if (!existing) {
+          throw new Error('Product not found.');
+        }
+
+        await saveProduct({
+          ...existing,
+          pinterest_pin_url: normalizedPinUrl,
+        });
+
+        const now = new Date().toISOString();
+        const pinMatch = normalizedPinUrl.match(/\/pin\/(\d+)/i);
+        const pinId = pinMatch?.[1] || normalizedPinUrl;
+        const allJobs = await getPinterestPinJobs(300);
+        const existingJob = allJobs.find((j) => j.product_id === existing.id);
+
+        await savePinterestPinJob({
+          id: existingJob?.id,
+          created_at: existingJob?.created_at,
+          product_id: existing.id,
+          product_name: existing.name,
+          product_slug: existing.slug,
+          board_id: existingJob?.board_id || null,
+          board_name: String(body.boardName || existingJob?.board_name || 'Webhook Published Pin'),
+          pin_title: existingJob?.pin_title || existing.name.slice(0, 100),
+          pin_description:
+            existingJob?.pin_description ||
+            (existing.description || existing.editorial_note || existing.name).slice(0, 480),
+          image_url: existing.image_url || '',
+          destination_url: `${getSiteBaseUrl()}/product/${existing.slug}`,
+          status: 'published',
+          scheduled_for: null,
+          published_at: now,
+          pinterest_pin_id: pinId,
+          retry_count: 0,
+          max_retries: 3,
+          last_error: null,
+          approved_by: 'webhook',
+          approved_at: now,
+          dedupe_key: existingJob?.dedupe_key || `${existing.id}:webhook_pin`,
+        });
+
+        await logAutomationEvent({
+          event_type: 'pinterest_pin_published',
+          source: 'n8n',
+          status: 'success',
+          message: `Synced live Pinterest Pin URL via webhook for "${existing.name}".`,
+          entity_type: 'product',
+          entity_id: existing.id,
+        });
+
+        return { ok: true, productId: existing.id, pinUrl: normalizedPinUrl };
       }
 
       default:

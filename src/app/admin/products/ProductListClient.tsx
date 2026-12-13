@@ -22,6 +22,9 @@ import {
   Loader2,
   Clock,
   Link2,
+  Download,
+  Send,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { Product, Category, PinterestPinJob } from '@/lib/types';
 import { formatINR, buildPinterestPinUrl, isValidAmazonIndiaUrl, getSiteBaseUrl } from '@/lib/utils';
@@ -31,6 +34,8 @@ interface ProductListClientProps {
   categories: Category[];
   pinterestConnected?: boolean;
   pinterestProfileUrl?: string;
+  pinterestBoardName?: string;
+  pinterestWebhookUrl?: string;
   initialPinJobs?: PinterestPinJob[];
 }
 
@@ -39,6 +44,8 @@ export function ProductListClient({
   categories,
   pinterestConnected = false,
   pinterestProfileUrl = '',
+  pinterestBoardName = 'HOMELY Finds',
+  pinterestWebhookUrl = '',
   initialPinJobs = [],
 }: ProductListClientProps) {
   const [products, setProducts] = useState<Product[]>(initialProducts);
@@ -66,6 +73,25 @@ export function ProductListClient({
   const [savingPinLinks, setSavingPinLinks] = useState<boolean>(false);
   const [singlePinUrlInput, setSinglePinUrlInput] = useState<string>('');
   const [savingSinglePin, setSavingSinglePin] = useState<boolean>(false);
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [modalTargetIds, setModalTargetIds] = useState<string[]>([]);
+  const [webhookUrlInput, setWebhookUrlInput] = useState<string>(pinterestWebhookUrl);
+  const [boardNameInput, setBoardNameInput] = useState<string>(pinterestBoardName || 'HOMELY Finds');
+  const [csvScheduleMode, setCsvScheduleMode] = useState<'immediate' | 'spaced_3_per_day'>('spaced_3_per_day');
+  const [downloadingCsv, setDownloadingCsv] = useState<boolean>(false);
+  const [dispatchingWebhook, setDispatchingWebhook] = useState<boolean>(false);
+  const [bulkModalTab, setBulkModalTab] = useState<'csv' | 'webhook' | 'manual'>(
+    pinterestWebhookUrl ? 'webhook' : 'csv'
+  );
+  const [modalNotice, setModalNotice] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  const selectedIdSet = new Set(selectedProductIds);
+  const toggleSelectProduct = (id: string) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+  const clearSelection = () => setSelectedProductIds([]);
 
   const publishedProductsList = products.filter((p) => p.is_published);
   const publishedProductsCount = publishedProductsList.length;
@@ -136,14 +162,26 @@ export function ProductListClient({
     }
   };
 
-  const handleOpenPublishAllModal = async () => {
+  const handleOpenPublishAllModal = async (
+    explicitIds?: string[],
+    preferredTab?: 'csv' | 'webhook' | 'manual'
+  ) => {
+    const targetIds = Array.isArray(explicitIds)
+      ? explicitIds
+      : selectedProductIds.length > 0
+      ? selectedProductIds
+      : [];
     setPinActionLoading(true);
     setPinBanner(null);
+    setModalNotice(null);
     try {
       const res = await fetch('/api/admin/products/pinterest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'publish_all' }),
+        body: JSON.stringify({
+          action: targetIds.length > 0 ? 'publish_selected' : 'publish_all',
+          productIds: targetIds.length > 0 ? targetIds : undefined,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -172,10 +210,25 @@ export function ProductListClient({
         });
       } else {
         setBulkPinConnected(false);
-        setBulkPinItems(Array.isArray(data.items) ? data.items : []);
+        const items = Array.isArray(data.items) ? data.items : [];
+        setBulkPinItems(items);
+        setModalTargetIds(items.map((item: { productId: string }) => item.productId));
         const nextProfile = typeof data.profileUrl === 'string' ? data.profileUrl : profileUrl;
         setProfileUrl(nextProfile);
         setBulkProfileInput(nextProfile);
+        if (typeof data.boardName === 'string' && data.boardName.trim()) {
+          setBoardNameInput(data.boardName);
+        }
+        if (typeof data.webhookUrl === 'string') {
+          setWebhookUrlInput(data.webhookUrl);
+        }
+        if (preferredTab) {
+          setBulkModalTab(preferredTab);
+        } else if (typeof data.webhookUrl === 'string' && data.webhookUrl.trim()) {
+          setBulkModalTab('webhook');
+        } else {
+          setBulkModalTab('csv');
+        }
         setBulkPinModalOpen(true);
       }
     } catch {
@@ -185,6 +238,110 @@ export function ProductListClient({
       });
     } finally {
       setPinActionLoading(false);
+    }
+  };
+
+  const handleDownloadPinterestCsv = async (explicitIds?: string[]) => {
+    const idsToExport =
+      explicitIds && explicitIds.length > 0
+        ? explicitIds
+        : modalTargetIds.length > 0 && bulkPinModalOpen
+        ? modalTargetIds
+        : selectedProductIds;
+
+    setDownloadingCsv(true);
+    setModalNotice(null);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest/csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productIds: idsToExport.length > 0 ? idsToExport : undefined,
+          boardName: boardNameInput.trim() || 'HOMELY Finds',
+          scheduleMode: csvScheduleMode,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        const msg = err.error || 'Could not generate Pinterest Bulk CSV.';
+        if (bulkPinModalOpen) setModalNotice({ type: 'error', message: msg });
+        else setPinBanner({ type: 'error', message: msg });
+        return;
+      }
+
+      const exportedCount = res.headers.get('X-Exported-Count') || '0';
+      const skippedNoImage = Number(res.headers.get('X-Skipped-No-Image') || '0');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'homely-pinterest-bulk-pins.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+
+      const okMsg = `Downloaded homely-pinterest-bulk-pins.csv (${exportedCount} product(s) ready for Pinterest Import content${
+        skippedNoImage > 0 ? `, ${skippedNoImage} skipped due to missing image` : ''
+      }).`;
+      if (bulkPinModalOpen) setModalNotice({ type: 'success', message: okMsg });
+      setPinBanner({ type: 'success', message: okMsg });
+    } catch {
+      const msg = 'Network error while generating Pinterest CSV.';
+      if (bulkPinModalOpen) setModalNotice({ type: 'error', message: msg });
+      else setPinBanner({ type: 'error', message: msg });
+    } finally {
+      setDownloadingCsv(false);
+    }
+  };
+
+  const handleDispatchWebhook = async () => {
+    const idsToSend = modalTargetIds.length > 0 ? modalTargetIds : selectedProductIds;
+    setDispatchingWebhook(true);
+    setModalNotice(null);
+    setPinBanner(null);
+    try {
+      const res = await fetch('/api/admin/products/pinterest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'dispatch_webhook',
+          productIds: idsToSend.length > 0 ? idsToSend : undefined,
+          webhookUrl: webhookUrlInput.trim(),
+          boardName: boardNameInput.trim() || 'HOMELY Finds',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const errMsg =
+          data.error ||
+          (Array.isArray(data.failures) && data.failures[0]?.error) ||
+          'Failed to send products to Make/Zapier webhook.';
+        setModalNotice({ type: 'error', message: errMsg });
+        return;
+      }
+
+      if (Array.isArray(data.jobs)) setPinJobs(data.jobs);
+      if (typeof data.webhookUrl === 'string') setWebhookUrlInput(data.webhookUrl);
+      if (typeof data.boardName === 'string') setBoardNameInput(data.boardName);
+
+      const summary = `Sent ${data.sentCount} of ${data.totalTargeted} product(s) to Make/Zapier/n8n webhook cleanly${
+        data.failures?.length ? ` (${data.failures.length} failed/skipped)` : ''
+      }.`;
+      setModalNotice({
+        type: data.failures?.length > 0 ? 'info' : 'success',
+        message: summary,
+      });
+      setPinBanner({ type: 'success', message: summary });
+    } catch {
+      setModalNotice({
+        type: 'error',
+        message: 'Network error while sending products to webhook.',
+      });
+    } finally {
+      setDispatchingWebhook(false);
     }
   };
 
@@ -383,12 +540,16 @@ export function ProductListClient({
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           <button
             type="button"
-            onClick={handleOpenPublishAllModal}
+            onClick={() => handleOpenPublishAllModal()}
             disabled={pinActionLoading}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#E60023] text-white rounded-sm text-xs uppercase font-medium hover:bg-[#ad081b] transition-colors shadow-sm disabled:opacity-60"
           >
             <ExternalLink className="w-4 h-4" />
-            <span>Publish All on Pin ({pinnedCount}/{publishedProductsCount})</span>
+            <span>
+              {selectedProductIds.length > 0
+                ? `Publish Selected on Pin (${selectedProductIds.length})`
+                : `Publish All on Pin (${pinnedCount}/${publishedProductsCount})`}
+            </span>
           </button>
           <Link
             href="/admin/products/bulk-import"
@@ -471,12 +632,74 @@ export function ProductListClient({
         </div>
       )}
 
+      {/* Selected Products Bulk Action Bar */}
+      {selectedProductIds.length > 0 && (
+        <div className="bg-purewhite p-3.5 rounded-sm border border-[#E60023]/30 shadow-subtle flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#E60023] text-white font-bold">
+              {selectedProductIds.length}
+            </span>
+            <span className="font-semibold text-charcoal">
+              product{selectedProductIds.length > 1 ? 's' : ''} selected
+            </span>
+            <button
+              type="button"
+              onClick={clearSelection}
+              className="text-warmgrey hover:text-charcoal underline ml-2 text-[11px]"
+            >
+              Clear selection
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleDownloadPinterestCsv(selectedProductIds)}
+              disabled={downloadingCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-charcoal text-purewhite rounded-sm text-[11px] font-semibold uppercase tracking-wider hover:bg-charcoal/90 disabled:opacity-60"
+            >
+              {downloadingCsv ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Download Pinterest CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenPublishAllModal(selectedProductIds, 'webhook')}
+              disabled={pinActionLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#E60023] text-white rounded-sm text-[11px] font-semibold uppercase tracking-wider hover:bg-[#ad081b] disabled:opacity-60"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Publish Selected on Pin ({selectedProductIds.length})</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Products Table */}
       <div className="bg-purewhite rounded-sm border border-softborder shadow-subtle overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-ivory-50 border-b border-softborder text-warmgrey uppercase tracking-wider">
               <tr>
+                <th className="py-3 pl-4 pr-2 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible products"
+                    checked={filtered.length > 0 && filtered.every((p) => selectedIdSet.has(p.id))}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        const visibleIds = filtered.map((p) => p.id);
+                        setSelectedProductIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+                      } else {
+                        const visibleSet = new Set(filtered.map((p) => p.id));
+                        setSelectedProductIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+                      }
+                    }}
+                    className="w-4 h-4 rounded text-[#E60023] focus:ring-[#E60023] border-softborder cursor-pointer"
+                  />
+                </th>
                 <th className="py-3 px-4">Product Image</th>
                 <th className="py-3 px-4">Title & Match Status</th>
                 <th className="py-3 px-4">Category</th>
@@ -495,9 +718,22 @@ export function ProductListClient({
                 const hasValidLink =
                   product.amazon_affiliate_url &&
                   isValidAmazonIndiaUrl(product.amazon_affiliate_url);
+                const isSelected = selectedIdSet.has(product.id);
 
                 return (
-                  <tr key={product.id} className="hover:bg-ivory-50/50">
+                  <tr
+                    key={product.id}
+                    className={isSelected ? 'bg-[#E60023]/[0.03] hover:bg-[#E60023]/[0.05]' : 'hover:bg-ivory-50/50'}
+                  >
+                    <td className="py-3 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${product.name || product.id}`}
+                        checked={isSelected}
+                        onChange={() => toggleSelectProduct(product.id)}
+                        className="w-4 h-4 rounded text-[#E60023] focus:ring-[#E60023] border-softborder cursor-pointer"
+                      />
+                    </td>
                     <td className="py-3 px-4">
                       <div className="relative w-12 h-12 rounded overflow-hidden bg-ivory-100 flex-shrink-0 border border-softborder">
                         {product.image_url ? (
@@ -881,16 +1117,15 @@ export function ProductListClient({
       {/* Bulk Publish All Products on Pinterest Modal */}
       {bulkPinModalOpen && (
         <div className="fixed inset-0 z-50 bg-charcoal/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-purewhite rounded-sm border border-softborder shadow-elevated max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-purewhite rounded-sm border border-softborder shadow-elevated max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="flex items-start justify-between p-5 border-b border-softborder bg-ivory-50">
               <div className="space-y-1">
                 <h3 className="font-editorial text-xl font-medium text-charcoal">
-                  Publish All Products on Pinterest ({bulkPinItems.length} Published)
+                  Publish on Pinterest Without API ({bulkPinItems.length}{' '}
+                  {modalTargetIds.length > 0 && selectedProductIds.length > 0 ? 'Selected' : 'Published'})
                 </h3>
                 <p className="text-xs text-charcoal/70">
-                  {bulkPinConnected
-                    ? 'Your Pinterest Business account is connected.'
-                    : 'Pinterest OAuth API is waiting for app approval. Create each Pin directly on Pinterest below and paste its live Pin URL so customer “Show in Pin” buttons open your Pins directly.'}
+                  Use Pinterest&apos;s official Bulk CSV Uploader, connect a free Make.com / Zapier webhook, or pin &amp; save live Pin links below.
                 </p>
               </div>
               <button
@@ -903,108 +1138,341 @@ export function ProductListClient({
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-5 flex-1">
-              {/* Fallback HOMELY Pinterest Profile / Board URL */}
-              <div className="p-4 bg-ivory-50 border border-softborder rounded-sm space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-charcoal uppercase tracking-wider">
-                    HOMELY Pinterest Profile or Board URL (Fallback for Show in Pin)
-                  </label>
-                  <Link
-                    href="/admin/automation"
-                    className="text-[11px] text-terracotta font-semibold hover:underline"
-                  >
-                    Connect Pinterest API in Automation Center &rarr;
-                  </Link>
-                </div>
-                <input
-                  type="url"
-                  value={bulkProfileInput}
-                  onChange={(e) => setBulkProfileInput(e.target.value)}
-                  placeholder="https://www.pinterest.com/yourhomelyboard/"
-                  className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal font-mono"
-                />
-                <p className="text-[11px] text-warmgrey">
-                  Any product without an individual Pin URL below will link its &ldquo;Show in Pin&rdquo; button here instead.
-                </p>
-              </div>
-
-              {/* Per-Product Pinterest Composer + Live URL Table */}
-              <div className="space-y-3">
-                {bulkPinItems.map((item, idx) => (
-                  <div
-                    key={item.productId}
-                    className="p-3.5 bg-purewhite border border-softborder rounded-sm flex flex-col sm:flex-row sm:items-center gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 sm:w-64 flex-shrink-0">
-                      <div className="relative w-12 h-12 rounded overflow-hidden border border-softborder bg-ivory-50 flex-shrink-0">
-                        {item.imageUrl ? (
-                          <Image
-                            src={item.imageUrl}
-                            alt={item.name}
-                            fill
-                            sizes="48px"
-                            className="object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-warmgrey">
-                            <ImageOff className="w-4 h-4" />
-                          </div>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-charcoal truncate">{item.name}</p>
-                        <p className="text-[10px] text-warmgrey truncate">/{item.slug}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <input
-                        type="url"
-                        value={item.pinUrl}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setBulkPinItems((prev) =>
-                            prev.map((row, rIdx) =>
-                              rIdx === idx ? { ...row, pinUrl: next } : row
-                            )
-                          );
-                        }}
-                        placeholder="Paste live https://www.pinterest.com/pin/... URL"
-                        className="flex-1 bg-ivory-50 border border-softborder focus:border-charcoal focus:outline-none px-2.5 py-2 rounded-sm text-xs text-charcoal font-mono"
-                      />
-                      <a
-                        href={item.createPinUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#E60023] text-white rounded-sm text-[11px] font-semibold hover:bg-[#ad081b] transition-colors whitespace-nowrap"
-                      >
-                        <span>Pin on Pinterest</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
+            {/* Method Switcher Tabs */}
+            <div className="flex border-b border-softborder bg-purewhite px-5 gap-2 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setBulkModalTab('csv')}
+                className={`inline-flex items-center gap-1.5 py-3 px-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                  bulkModalTab === 'csv'
+                    ? 'border-[#E60023] text-[#E60023]'
+                    : 'border-transparent text-warmgrey hover:text-charcoal'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>1. Bulk CSV Upload (Official Pinterest)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkModalTab('webhook')}
+                className={`inline-flex items-center gap-1.5 py-3 px-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                  bulkModalTab === 'webhook'
+                    ? 'border-[#E60023] text-[#E60023]'
+                    : 'border-transparent text-warmgrey hover:text-charcoal'
+                }`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>2. Make.com / Zapier Webhook (Auto)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkModalTab('manual')}
+                className={`inline-flex items-center gap-1.5 py-3 px-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                  bulkModalTab === 'manual'
+                    ? 'border-[#E60023] text-[#E60023]'
+                    : 'border-transparent text-warmgrey hover:text-charcoal'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>3. Pin Composer &amp; Show in Pin Links ({bulkPinItems.length})</span>
+              </button>
             </div>
 
-            <div className="p-4 border-t border-softborder bg-ivory-50 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setBulkPinModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-charcoal border border-softborder rounded-sm bg-purewhite hover:bg-ivory-100"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveBulkPinLinks}
-                disabled={savingPinLinks}
-                className="inline-flex items-center gap-1.5 px-5 py-2 bg-charcoal text-purewhite text-xs font-semibold uppercase tracking-wider rounded-sm hover:bg-charcoal/90 disabled:opacity-60"
-              >
-                {savingPinLinks && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{savingPinLinks ? 'Saving Pin Links...' : 'Save All Pin Links'}</span>
-              </button>
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {modalNotice && (
+                <div
+                  className={`p-3 rounded-sm border text-xs flex items-center justify-between gap-2 ${
+                    modalNotice.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : modalNotice.type === 'success'
+                      ? 'bg-sage-50 border-sage-200 text-sage-900'
+                      : 'bg-ivory-50 border-softborder text-charcoal'
+                  }`}
+                >
+                  <span>{modalNotice.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalNotice(null)}
+                    className="p-0.5 text-current/70 hover:text-current"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* TAB 1: PINTEREST BULK CSV EXPORT */}
+              {bulkModalTab === 'csv' && (
+                <div className="space-y-4">
+                  <div className="p-4 bg-ivory-50 border border-softborder rounded-sm space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-charcoal uppercase tracking-wider mb-1.5">
+                          Exact Pinterest Board Name
+                        </label>
+                        <input
+                          type="text"
+                          value={boardNameInput}
+                          onChange={(e) => setBoardNameInput(e.target.value)}
+                          placeholder="e.g. HOMELY Finds or Home Decor/Lighting"
+                          className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal"
+                        />
+                        <p className="text-[10px] text-warmgrey mt-1">
+                          Must match an existing board name in your Pinterest Business account.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-charcoal uppercase tracking-wider mb-1.5">
+                          Pinterest Publishing Schedule
+                        </label>
+                        <select
+                          value={csvScheduleMode}
+                          onChange={(e) =>
+                            setCsvScheduleMode(e.target.value as 'immediate' | 'spaced_3_per_day')
+                          }
+                          className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal"
+                        >
+                          <option value="spaced_3_per_day">
+                            Spaced Schedule — 3 Pins/Day (Recommended)
+                          </option>
+                          <option value="immediate">Publish Immediately Upon Upload</option>
+                        </select>
+                        <p className="text-[10px] text-warmgrey mt-1">
+                          Spaced mode assigns UTC slots corresponding to 10:00 AM, 2:30 PM &amp; 7:30 PM IST.
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPinterestCsv()}
+                      disabled={downloadingCsv}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#E60023] text-white rounded-sm text-xs font-semibold uppercase tracking-wider hover:bg-[#ad081b] transition-colors disabled:opacity-60"
+                    >
+                      {downloadingCsv ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      <span>
+                        {downloadingCsv
+                          ? 'Generating CSV...'
+                          : `Download Pinterest Bulk CSV (${bulkPinItems.length} Products)`}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 bg-purewhite border border-softborder rounded-sm space-y-2 text-xs text-charcoal/85">
+                    <p className="font-semibold text-charcoal">
+                      How to upload this file on Pinterest (zero API required, up to 200 Pins/batch):
+                    </p>
+                    <ol className="list-decimal pl-5 space-y-1.5">
+                      <li>
+                        Open your <strong>Pinterest Business</strong> account → top-right menu →{' '}
+                        <strong>Settings</strong> → <strong>Import content</strong>.
+                      </li>
+                      <li>
+                        Under <strong>Upload .csv or .txt file</strong>, click <strong>Upload</strong> and select{' '}
+                        <code>homely-pinterest-bulk-pins.csv</code>.
+                      </li>
+                      <li>
+                        Pinterest automatically creates or schedules every Pin with exact product photo, title, SEO description, and HOMELY link.
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: MAKE.COM / ZAPIER / N8N WEBHOOK DISPATCH */}
+              {bulkModalTab === 'webhook' && (
+                <div className="space-y-4">
+                  <div className="p-4 bg-ivory-50 border border-softborder rounded-sm space-y-4">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-charcoal uppercase tracking-wider mb-1.5">
+                        Make.com / Zapier / n8n Webhook URL
+                      </label>
+                      <input
+                        type="url"
+                        value={webhookUrlInput}
+                        onChange={(e) => setWebhookUrlInput(e.target.value)}
+                        placeholder="https://hook.eu2.make.com/xxxxxxxx or https://hooks.zapier.com/hooks/catch/..."
+                        className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal font-mono"
+                      />
+                      <p className="text-[10px] text-warmgrey mt-1">
+                        Saved securely in HOMELY Automation Settings (`automation_settings.n8n_webhook_url`). Make &amp; Zapier include pre-approved Pinterest connections.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-charcoal uppercase tracking-wider mb-1.5">
+                        Target Pinterest Board Name
+                      </label>
+                      <input
+                        type="text"
+                        value={boardNameInput}
+                        onChange={(e) => setBoardNameInput(e.target.value)}
+                        placeholder="HOMELY Finds"
+                        className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleDispatchWebhook}
+                      disabled={dispatchingWebhook}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#E60023] text-white rounded-sm text-xs font-semibold uppercase tracking-wider hover:bg-[#ad081b] transition-colors disabled:opacity-60"
+                    >
+                      {dispatchingWebhook ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>
+                        {dispatchingWebhook
+                          ? 'Sending to Webhook...'
+                          : `Send ${Math.min(bulkPinItems.length, 50)} Product(s) to Webhook Now`}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 bg-purewhite border border-softborder rounded-sm space-y-2 text-xs text-charcoal/85">
+                    <p className="font-semibold text-charcoal">
+                      Make.com / Zapier 1-Click Auto-Publish Setup (No Pinterest Developer Review Needed):
+                    </p>
+                    <ol className="list-decimal pl-5 space-y-1.5">
+                      <li>
+                        Create a new Scenario in <strong>Make.com</strong> (1,000 free ops/month) or Zap in{' '}
+                        <strong>Zapier</strong> starting with <strong>Webhooks → Custom Webhook</strong> and paste its URL above.
+                      </li>
+                      <li>
+                        Add step 2: <strong>Pinterest → Create a Pin</strong> (sign into Pinterest inside Make/Zapier), then map <code>title</code>, <code>description</code>, <code>imageUrl</code>, <code>link</code>, and <code>boardName</code>.
+                      </li>
+                      <li>
+                        <em>(Optional automatic &ldquo;Show in Pin&rdquo; sync)</em> Add step 3:{' '}
+                        <strong>HTTP Request</strong> → <code>POST /api/webhooks/n8n</code> with header{' '}
+                        <code>x-n8n-secret</code> and JSON{' '}
+                        <code>{`{"action":"record_pin_url","productId":"...","pinId":"..."}`}</code>.
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: MANUAL PIN COMPOSER + LIVE SHOW IN PIN URLS */}
+              {bulkModalTab === 'manual' && (
+                <div className="space-y-4">
+                  {/* Fallback HOMELY Pinterest Profile / Board URL */}
+                  <div className="p-4 bg-ivory-50 border border-softborder rounded-sm space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-charcoal uppercase tracking-wider">
+                        HOMELY Pinterest Profile or Board URL (Fallback for Show in Pin)
+                      </label>
+                      <Link
+                        href="/admin/automation"
+                        className="text-[11px] text-terracotta font-semibold hover:underline"
+                      >
+                        Automation Center &rarr;
+                      </Link>
+                    </div>
+                    <input
+                      type="url"
+                      value={bulkProfileInput}
+                      onChange={(e) => setBulkProfileInput(e.target.value)}
+                      placeholder="https://www.pinterest.com/yourhomelyboard/"
+                      className="w-full bg-purewhite border border-softborder focus:border-charcoal focus:outline-none px-3 py-2 rounded-sm text-xs text-charcoal font-mono"
+                    />
+                    <p className="text-[11px] text-warmgrey">
+                      Any product without an individual Pin URL below will link its &ldquo;Show in Pin&rdquo; button here instead.
+                    </p>
+                  </div>
+
+                  {/* Per-Product Pinterest Composer + Live URL Table */}
+                  <div className="space-y-3">
+                    {bulkPinItems.map((item, idx) => (
+                      <div
+                        key={item.productId}
+                        className="p-3.5 bg-purewhite border border-softborder rounded-sm flex flex-col sm:flex-row sm:items-center gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 sm:w-64 flex-shrink-0">
+                          <div className="relative w-12 h-12 rounded overflow-hidden border border-softborder bg-ivory-50 flex-shrink-0">
+                            {item.imageUrl ? (
+                              <Image
+                                src={item.imageUrl}
+                                alt={item.name}
+                                fill
+                                sizes="48px"
+                                className="object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-warmgrey">
+                                <ImageOff className="w-4 h-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-charcoal truncate">{item.name}</p>
+                            <p className="text-[10px] text-warmgrey truncate">/{item.slug}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            type="url"
+                            value={item.pinUrl}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setBulkPinItems((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx ? { ...row, pinUrl: next } : row
+                                )
+                              );
+                            }}
+                            placeholder="Paste live https://www.pinterest.com/pin/... URL"
+                            className="flex-1 bg-ivory-50 border border-softborder focus:border-charcoal focus:outline-none px-2.5 py-2 rounded-sm text-xs text-charcoal font-mono"
+                          />
+                          <a
+                            href={item.createPinUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#E60023] text-white rounded-sm text-[11px] font-semibold hover:bg-[#ad081b] transition-colors whitespace-nowrap"
+                          >
+                            <span>Pin on Pinterest</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-softborder bg-ivory-50 flex items-center justify-between gap-3">
+              <span className="text-[11px] text-warmgrey hidden sm:inline">
+                {bulkModalTab === 'manual'
+                  ? 'Save pasted Pinterest Pin URLs to update storefront Show in Pin links.'
+                  : 'Use the buttons above to export CSV or dispatch to Make / Zapier.'}
+              </span>
+              <div className="flex items-center gap-3 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setBulkPinModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium text-charcoal border border-softborder rounded-sm bg-purewhite hover:bg-ivory-100"
+                >
+                  Close
+                </button>
+                {bulkModalTab === 'manual' && (
+                  <button
+                    type="button"
+                    onClick={handleSaveBulkPinLinks}
+                    disabled={savingPinLinks}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 bg-charcoal text-purewhite text-xs font-semibold uppercase tracking-wider rounded-sm hover:bg-charcoal/90 disabled:opacity-60"
+                  >
+                    {savingPinLinks && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{savingPinLinks ? 'Saving Pin Links...' : 'Save All Pin Links'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

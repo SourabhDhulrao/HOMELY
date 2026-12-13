@@ -35,6 +35,7 @@ export async function GET(request: NextRequest) {
       'product_published',
       'generate_pin',
       'dispatch_pins',
+      'record_pin_url',
     ],
   });
 }

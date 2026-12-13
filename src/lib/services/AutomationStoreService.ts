@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS: AutomationSettings = {
 let memorySettings: AutomationSettings = { ...DEFAULT_SETTINGS };
 let memoryPinterestConnection: PinterestConnection | null = null;
 let memoryPinterestProfileUrl: string = (process.env.NEXT_PUBLIC_PINTEREST_PROFILE_URL || '').trim();
+let memoryPinterestBoardName: string = 'HOMELY Finds';
 let memoryPinterestBoards: PinterestBoard[] = [];
 let memoryPinJobs: PinterestPinJob[] = [];
 let memoryAutomationLogs: AutomationLog[] = [];
@@ -313,6 +314,46 @@ export async function savePinterestProfileUrl(rawUrl: string): Promise<string> {
 
   memoryPinterestProfileUrl = normalized;
   return normalized;
+}
+
+export async function getSavedPinterestBoardName(): Promise<string> {
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { data } = await supabaseAdmin
+        .from('pinterest_connections')
+        .select('username')
+        .eq('id', 'board_name_config')
+        .maybeSingle();
+      if (data?.username && String(data.username).trim()) {
+        return String(data.username).trim();
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  return memoryPinterestBoardName || 'HOMELY Finds';
+}
+
+export async function savePinterestBoardName(boardName: string): Promise<string> {
+  const clean = (boardName || '').trim() || 'HOMELY Finds';
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      await supabaseAdmin.from('pinterest_connections').upsert({
+        id: 'board_name_config',
+        pinterest_user_id: 'board_name_override',
+        username: clean,
+        account_type: 'BOARD_NAME',
+        access_token_encrypted: '',
+        refresh_token_encrypted: null,
+        status: 'disconnected',
+        updated_at: new Date().toISOString(),
+      });
+    } catch {
+      // Fallback
+    }
+  }
+  memoryPinterestBoardName = clean;
+  return clean;
 }
 
 export async function getPinterestBoards(): Promise<PinterestBoard[]> {

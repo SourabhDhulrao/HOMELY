@@ -39,7 +39,11 @@ export function getPinterestOAuthRedirectUri(origin?: string): string {
 }
 
 export function getSiteBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL || 'https://homely-beta-seven.vercel.app').replace(/\/+$/, '');
+  const configured = (process.env.NEXT_PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  if (configured && !(process.env.VERCEL === '1' && configured.includes('localhost'))) {
+    return configured;
+  }
+  return 'https://homely-beta-seven.vercel.app';
 }
 
 function toAbsoluteImageUrl(imageUrl: string): string {
