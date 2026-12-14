@@ -32,6 +32,7 @@ let memorySettings: AutomationSettings = { ...DEFAULT_SETTINGS };
 let memoryPinterestConnection: PinterestConnection | null = null;
 let memoryPinterestProfileUrl: string = (process.env.NEXT_PUBLIC_PINTEREST_PROFILE_URL || '').trim();
 let memoryPinterestBoardName: string = 'HOMELY Finds';
+let memoryPinterestWebhookUrl: string = '';
 let memoryPinterestBoards: PinterestBoard[] = [];
 let memoryPinJobs: PinterestPinJob[] = [];
 let memoryAutomationLogs: AutomationLog[] = [];
@@ -353,6 +354,82 @@ export async function savePinterestBoardName(boardName: string): Promise<string>
     }
   }
   memoryPinterestBoardName = clean;
+  return clean;
+}
+
+export function isExternalAutomationBridgeUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL((rawUrl || '').trim()).hostname.toLowerCase();
+    return (
+      host.endsWith('.make.com') ||
+      host === 'make.com' ||
+      host.endsWith('.integromat.com') ||
+      host === 'integromat.com' ||
+      host.endsWith('.zapier.com') ||
+      host === 'zapier.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function getSavedPinterestWebhookUrl(): Promise<string> {
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      const { data } = await supabaseAdmin
+        .from('pinterest_connections')
+        .select('username')
+        .eq('id', 'make_webhook_config')
+        .maybeSingle();
+      if (data?.username && String(data.username).trim()) {
+        return String(data.username).trim();
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
+  if (memoryPinterestWebhookUrl) return memoryPinterestWebhookUrl;
+  const settings = await getAutomationSettings();
+  if (settings.n8n_webhook_url && isExternalAutomationBridgeUrl(settings.n8n_webhook_url)) {
+    return settings.n8n_webhook_url.trim();
+  }
+  return '';
+}
+
+export async function savePinterestWebhookUrl(webhookUrl: string): Promise<string> {
+  const clean = (webhookUrl || '').trim();
+  if (isSupabaseConfigured && supabaseAdmin) {
+    try {
+      if (!clean) {
+        await supabaseAdmin.from('pinterest_connections').delete().eq('id', 'make_webhook_config');
+      } else {
+        await supabaseAdmin.from('pinterest_connections').upsert({
+          id: 'make_webhook_config',
+          pinterest_user_id: 'make_webhook_override',
+          username: clean,
+          account_type: 'WEBHOOK_URL',
+          access_token_encrypted: '',
+          refresh_token_encrypted: null,
+          status: 'disconnected',
+          updated_at: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // Fallback
+    }
+  }
+  memoryPinterestWebhookUrl = clean;
+
+  // Prevent Make/Zapier Pinterest webhook URLs from also receiving generic n8n system events
+  const settings = await getAutomationSettings();
+  if (
+    settings.n8n_webhook_url &&
+    (settings.n8n_webhook_url.trim() === clean || isExternalAutomationBridgeUrl(settings.n8n_webhook_url))
+  ) {
+    await updateAutomationSettings({ n8n_webhook_url: null });
+  }
+
   return clean;
 }
 

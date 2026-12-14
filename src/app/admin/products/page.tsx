@@ -1,11 +1,11 @@
 import React from 'react';
 import { getAllAdminProducts, getCategories } from '@/lib/dataService';
 import {
-  getAutomationSettings,
   getPinterestPinJobs,
   getPublicPinterestConnectionStatus,
   getSavedPinterestBoardName,
   getSavedPinterestProfileUrl,
+  getSavedPinterestWebhookUrl,
 } from '@/lib/services/AutomationStoreService';
 import { ProductListClient } from './ProductListClient';
 
@@ -18,7 +18,7 @@ export default async function AdminProductsPage() {
     pinterestStatus,
     pinterestProfileUrl,
     pinterestBoardName,
-    automationSettings,
+    pinterestWebhookUrl,
     initialPinJobs,
   ] = await Promise.all([
     getAllAdminProducts(),
@@ -26,7 +26,7 @@ export default async function AdminProductsPage() {
     getPublicPinterestConnectionStatus(),
     getSavedPinterestProfileUrl(),
     getSavedPinterestBoardName(),
-    getAutomationSettings(),
+    getSavedPinterestWebhookUrl(),
     getPinterestPinJobs(300),
   ]);
 
@@ -37,7 +37,7 @@ export default async function AdminProductsPage() {
       pinterestConnected={pinterestStatus.connected}
       pinterestProfileUrl={pinterestProfileUrl}
       pinterestBoardName={pinterestBoardName}
-      pinterestWebhookUrl={automationSettings.n8n_webhook_url || ''}
+      pinterestWebhookUrl={pinterestWebhookUrl}
       initialPinJobs={initialPinJobs}
     />
   );

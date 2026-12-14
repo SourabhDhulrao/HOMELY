@@ -14,12 +14,13 @@ import {
   getPublicPinterestConnectionStatus,
   getSavedPinterestBoardName,
   getSavedPinterestProfileUrl,
+  getSavedPinterestWebhookUrl,
   logAutomationEvent,
   normalizePinterestUrl,
   savePinterestBoardName,
   savePinterestPinJob,
   savePinterestProfileUrl,
-  updateAutomationSettings,
+  savePinterestWebhookUrl,
 } from '@/lib/services/AutomationStoreService';
 import { signWebhookPayload } from '@/lib/services/CryptoService';
 import { getN8nSharedSecret } from '@/lib/services/N8nService';
@@ -40,14 +41,14 @@ export async function GET(request: NextRequest) {
   if (authError) return authError;
 
   try {
-    const [pinterest, boards, quota, jobs, profileUrl, boardName, settings] = await Promise.all([
+    const [pinterest, boards, quota, jobs, profileUrl, boardName, webhookUrl] = await Promise.all([
       getPublicPinterestConnectionStatus(),
       getPinterestBoards(),
       getDailyPinQuotaStatus(),
       getPinterestPinJobs(300),
       getSavedPinterestProfileUrl(),
       getSavedPinterestBoardName(),
-      getAutomationSettings(),
+      getSavedPinterestWebhookUrl(),
     ]);
 
     return NextResponse.json({
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
       quota,
       profileUrl,
       boardName,
-      webhookUrl: settings.n8n_webhook_url || '',
+      webhookUrl,
       jobs,
     });
   } catch (error: any) {
@@ -179,16 +180,16 @@ export async function POST(request: NextRequest) {
       const requestedIds: string[] = Array.isArray(body.productIds)
         ? body.productIds.map((id: any) => String(id).trim()).filter(Boolean)
         : [];
-      const [allProducts, settings, savedBoard] = await Promise.all([
+      const [allProducts, savedWebhookUrl, savedBoard] = await Promise.all([
         getAllAdminProducts(),
-        getAutomationSettings(),
+        getSavedPinterestWebhookUrl(),
         getSavedPinterestBoardName(),
       ]);
 
       const rawWebhookUrl =
         typeof body.webhookUrl === 'string' && body.webhookUrl.trim()
           ? body.webhookUrl.trim()
-          : (settings.n8n_webhook_url || process.env.N8N_WEBHOOK_URL || '').trim();
+          : savedWebhookUrl;
 
       if (!rawWebhookUrl) {
         return NextResponse.json(
@@ -227,7 +228,7 @@ export async function POST(request: NextRequest) {
           ? await savePinterestBoardName(body.boardName.trim())
           : savedBoard;
 
-      await updateAutomationSettings({ n8n_webhook_url: rawWebhookUrl });
+      await savePinterestWebhookUrl(rawWebhookUrl);
 
       const targets =
         requestedIds.length > 0
@@ -328,7 +329,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'productId is required.' }, { status: 400 });
       }
 
-      const [allProducts, pinterestStatus, settings, boards, quota, profileUrl, boardName] =
+      const [allProducts, pinterestStatus, settings, boards, quota, profileUrl, boardName, webhookUrl] =
         await Promise.all([
           getAllAdminProducts(),
           getPublicPinterestConnectionStatus(),
@@ -337,6 +338,7 @@ export async function POST(request: NextRequest) {
           getDailyPinQuotaStatus(),
           getSavedPinterestProfileUrl(),
           getSavedPinterestBoardName(),
+          getSavedPinterestWebhookUrl(),
         ]);
 
       const targets =
@@ -473,7 +475,7 @@ export async function POST(request: NextRequest) {
         connected: false,
         profileUrl,
         boardName,
-        webhookUrl: settings.n8n_webhook_url || '',
+        webhookUrl,
         items,
         jobs: refreshedJobs,
       });

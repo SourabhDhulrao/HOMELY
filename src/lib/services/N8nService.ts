@@ -6,6 +6,7 @@ import { AmazonLinkImportService } from './AmazonLinkImportService';
 import {
   getAutomationSettings,
   getPinterestPinJobs,
+  isExternalAutomationBridgeUrl,
   logAutomationEvent,
   normalizePinterestUrl,
   savePinterestPinJob,
@@ -80,6 +81,12 @@ export class N8nService {
     const targetUrl = (settings.n8n_webhook_url || process.env.N8N_WEBHOOK_URL || '').trim();
     if (!targetUrl) {
       return { sent: false, reason: 'No n8n webhook URL configured.' };
+    }
+    if (isExternalAutomationBridgeUrl(targetUrl)) {
+      return {
+        sent: false,
+        reason: 'Skipped sending internal system event to Make/Zapier Pinterest webhook.',
+      };
     }
 
     const bodyText = JSON.stringify({
